@@ -1,0 +1,17 @@
+{
+  "prowlarr_url": "http://127.0.0.1:9696",
+  "prowlarr_api_key": "PUT_YOUR_PROWLARR_API_KEY_HERE",
+  "qbittorrent_url": "http://127.0.0.1:8080",
+  "qbittorrent_username": "admin",
+  "qbittorrent_password": "PUT_YOUR_QBITTORRENT_PASSWORD_HERE",
+  "musicbrainz_user_agent": "RiffPathTorrentPicker/2.1 (contact: your-email@example.com)",
+  "max_results_per_album": 15,
+  "min_seeders": 0,
+  "mix_indexer_results": true,
+  "exclude_live_compilation_results": true,
+  "prefer_terms": ["flac", "lossless", "24bit", "16bit", "320"],
+  "penalize_terms": ["discography", "collection", "greatest hits", "remix", "karaoke", "live", "concert", "bootleg"],
+  "track_match_threshold": 0.72,
+  "metadata_timeout_seconds": 120,
+  "resume_after_selection": false
+}

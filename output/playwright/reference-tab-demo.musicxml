@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <work><work-title>RiffPath Reference</work-title></work>
+  <part-list><score-part id="P1"><part-name>Electric Guitar</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>4</divisions></attributes><direction><sound tempo="120"/></direction>
+    <note><pitch><step>E</step><octave>2</octave></pitch><duration>8</duration><notations><technical><string>6</string><fret>0</fret></technical></notations></note>
+    <note><pitch><step>G</step><octave>2</octave></pitch><duration>8</duration><notations><technical><string>6</string><fret>3</fret></technical></notations></note>
+    <note><pitch><step>A</step><octave>2</octave></pitch><duration>4</duration><notations><technical><string>5</string><fret>0</fret></technical></notations></note>
+  </measure></part>
+</score-partwise>

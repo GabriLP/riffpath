@@ -1,0 +1,16 @@
+node_modules/
+dist/
+release/
+outputs/
+work/
+.playwright-cli/
+release-alpha37/
+*.log
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
+public/basic-pitch-model/
+.DS_Store
+.env
+.env.*
+!.env.example
