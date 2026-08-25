@@ -1,1 +1,4 @@
 tools/asio-host/bin/win-x64/RiffPath.AsioHost.exe filter=lfs diff=lfs merge=lfs -text
+tools/chromaprint/bin/win-x64/fpcalc.exe filter=lfs diff=lfs merge=lfs -text
+tools/transcription-core/bin/win-x64/DirectML.dll filter=lfs diff=lfs merge=lfs -text
+tools/transcription-core/bin/win-x64/RiffPath.TranscriptionCore.exe filter=lfs diff=lfs merge=lfs -text

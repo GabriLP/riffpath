@@ -8,6 +8,15 @@ export function audioTimeToPerformanceMs(context: AudioContext, audioTimeSeconds
   return performance.now() + (audioTimeSeconds - context.currentTime) * 1_000
 }
 
+/**
+ * Maps an AudioContext time to the JS scheduling clock, before output-device
+ * latency. Exercise scoring uses this anchor and then removes the measured
+ * output + input path exactly once.
+ */
+export function audioTimeToSchedulingPerformanceMs(context: AudioContext, audioTimeSeconds: number) {
+  return performance.now() + (audioTimeSeconds - context.currentTime) * 1_000
+}
+
 export function performanceMsToBeat(
   performanceTimeMs: number,
   anchorPerformanceMs: number,

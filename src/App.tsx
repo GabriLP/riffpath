@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AudioLines, BarChart3, BookOpen, Flame, Gauge, Guitar, Languages, Library, Music2, Pause, Play,
+  AudioLines, BarChart3, BookOpen, Cable, Flame, Gauge, Guitar, Languages, Library, Music2, Pause, Play,
   Repeat2, RotateCcw, Settings2, SlidersHorizontal, Sparkles, Target, Trophy, Upload, Volume2,
 } from 'lucide-react'
 import { classifyTiming, activeNoteIndex, type TimingResult } from './audio/practiceClock'
@@ -12,6 +12,7 @@ import { deleteBackingAudio } from './audio/backingAudioStore'
 import { useSongAnalysis } from './analysis/useSongAnalysis'
 import { Fretboard } from './components/Fretboard'
 import { CalibrationStudio } from './components/CalibrationStudio'
+import { HardwareCalibrationStudio } from './components/HardwareCalibrationStudio'
 import { ImportStudio } from './components/ImportStudio'
 import { LearningPath } from './components/LearningPath'
 import { LessonStudio } from './components/LessonStudio'
@@ -28,17 +29,22 @@ import { TunerStudio } from './components/TunerStudio'
 import { ToneStudio } from './components/ToneStudio'
 import { buildCoachPlan } from './domain/coachEngine'
 import { chordRequirements, isChordTarget, roleLabel } from './domain/chord'
-import { curriculum, hasMasteredUnit, nextUnit, type CurriculumUnit } from './domain/curriculum'
+import { curriculum, hasMasteredUnit, masteryChecks, nextUnit, type CurriculumUnit } from './domain/curriculum'
 import { starterLesson, totalBeats, type Lesson, type LessonNote } from './domain/lesson'
 import { guidedLessonForUnit, type GuidedLesson } from './domain/lessonContent'
 import { matchPlayedChord, matchPlayedNote } from './domain/noteMatcher'
 import { idealArticulationEvent } from './domain/articulation'
-import { attachArticulationToAttempts, buildSessionReport, type NoteAttempt, type SessionReportData } from './domain/sessionAnalytics'
+import { attachArticulationToAttempts, buildSessionReport, performanceAccuracy, type NoteAttempt, type SessionReportData } from './domain/sessionAnalytics'
+import { measureExerciseTiming } from './domain/timingMeasurement'
+import { calibrationFromLoopback, readHardwareLoopback, saveHardwareLoopback, type HardwareLoopbackCalibration } from './domain/hardwareLoopback'
 import { deletePersonalLesson, isBackingAudioReferenced, readPersonalLessons, savePersonalLessons } from './domain/personalLessons'
 import { buildWeakSpotDrill, finalizeRemediationReport, isFullCurriculumAttempt } from './domain/remediation'
 import { buildSongProjects, nextSongSection, personalCoachCue, readSongPractice, saveSongPractice } from './domain/songPractice'
 import { songCatalog } from './domain/songCatalog'
 import { matchSongFile } from './domain/songFileMatching'
+import { createValidationSession, snapshotInputDiagnostics, ValidationTelemetryRecorder } from './domain/validationTelemetry'
+import { saveValidationSession } from './domain/validationTelemetryStore'
+import { updateSpeedLadder, type SpeedLadderState } from './domain/repertoirePassport'
 
 type PracticeMode = 'guide' | 'slow' | 'listen' | 'memory'
 
@@ -66,6 +72,8 @@ export function App() {
   const [importTargetSongId, setImportTargetSongId] = useState<string | null>(null)
   const [pathOpen, setPathOpen] = useState(false)
   const [calibrationOpen, setCalibrationOpen] = useState(false)
+  const [hardwareCalibrationOpen, setHardwareCalibrationOpen] = useState(false)
+  const [hardwareCalibration, setHardwareCalibration] = useState<HardwareLoopbackCalibration | null>(() => readHardwareLoopback())
   const [tunerOpen, setTunerOpen] = useState(false)
   const [storageOpen, setStorageOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
@@ -75,7 +83,7 @@ export function App() {
   const [songWorkspaceOpen, setSongWorkspaceOpen] = useState(false)
   const [guidedLesson, setGuidedLesson] = useState<GuidedLesson | null>(null)
   const [coachPracticeLesson, setCoachPracticeLesson] = useState<Lesson | null>(null)
-  const [, setAttempts] = useState<NoteAttempt[]>([])
+  const [attempts, setAttempts] = useState<NoteAttempt[]>([])
   const [sessionReport, setSessionReport] = useState<SessionReportData | null>(() => readStoredReport())
   const [completedIds, setCompletedIds] = useState<Set<string>>(() => new Set(readStoredArray('riffpath-completed-lessons')))
   const [personalLessons, setPersonalLessons] = useState(() => readPersonalLessons(localStorage))
@@ -88,7 +96,14 @@ export function App() {
   const lastWrongChordReading = useRef(0)
   const lastExtraReading = useRef(0)
   const completionHandled = useRef(false)
+  const validationRecorderRef = useRef<ValidationTelemetryRecorder | null>(null)
   const backingAudio = useBackingAudio(lesson.backingTrack?.audioId)
+
+  useEffect(() => {
+    if (!window.riffPath?.importLegacyProfile || localStorage.getItem('riffpath-sqlite-migrated-v1') === '1') return
+    const snapshot = Object.fromEntries(Object.keys(localStorage).filter((key) => key.startsWith('riffpath-')).map((key) => [key, localStorage.getItem(key) || '']))
+    void window.riffPath.importLegacyProfile(snapshot).then(() => localStorage.setItem('riffpath-sqlite-migrated-v1', '1')).catch(() => { /* Legacy storage remains authoritative until a verified migration succeeds. */ })
+  }, [])
 
   useEffect(() => {
     guitarInput.setTunerEnabled(tunerOpen)
@@ -126,12 +141,93 @@ export function App() {
   const articulation = guitarInput.status === 'listening'
     ? guitarInput.articulation
     : simulatedArticulation ?? guitarInput.articulation
-  const accuracy = Math.round((hitIds.size / Math.max(1, lesson.notes.length)) * 100)
+  const accuracy = performanceAccuracy(lesson.notes.length, hitIds.size, attempts)
   const progress = Math.min(100, Math.max(0, (currentBeat / totalBeats(lesson)) * 100))
+  const masteredExerciseRepeats = useMemo(() => readStoredReports().filter((report) => report.lessonId === lesson.id && report.accuracy >= 85 && report.timingAverageMs <= 130).length, [lesson.id, sessionReport])
   const isRunning = clock.snapshot.phase === 'playing' || clock.snapshot.phase === 'count-in'
+  // Output latency belongs in the exercise model only when an audible
+  // reference is actually reaching the player. With a visual-only exercise,
+  // subtracting it would manufacture an early/late correction.
+  const audibleReference = metronome || mode === 'listen' || Boolean(
+    lesson.backingTrack && backingEnabled && ['preparing', 'scheduled', 'playing'].includes(clock.backingStatus),
+  )
+  const referenceOutputLatencyMs = audibleReference ? clock.snapshot.outputLatencyMs : 0
+  // Loopback is measured with ASIO output, while lesson references currently
+  // use Web Audio. Reuse only the measured Scarlett input leg and combine it
+  // with the latency of the output clock that actually produced the cue.
+  const verifiedHardwareOffsetMs = hardwareCalibration
+    && hardwareCalibration.driver === guitarInput.selectedAsioDriver
+    && hardwareCalibration.inputChannel === guitarInput.diagnostics.activeInputChannel
+    && hardwareCalibration.inputLatencyMs !== null
+    && audibleReference
+    ? hardwareCalibration.inputLatencyMs + referenceOutputLatencyMs
+    : null
   const masteryDescription = currentUnit
     ? `${currentUnit.targetAccuracy}% precisione · timing medio ≤ ${currentUnit.targetTimingMs} ms${currentUnit.articulationTarget ? ` · ${currentUnit.articulationTarget.targetAccuracy}% ${currentUnit.articulationTarget.label}` : ''}`
     : personalCue.target
+  const reportMastery = currentUnit && sessionReport && !sessionReport.adaptationKind
+    ? { checks: masteryChecks(currentUnit, sessionReport), targetAccuracy: currentUnit.targetAccuracy, targetTimingMs: currentUnit.targetTimingMs, articulationLabel: currentUnit.articulationTarget?.label, articulationTarget: currentUnit.articulationTarget?.targetAccuracy }
+    : undefined
+
+  useEffect(() => guitarInput.subscribeTelemetry((frame) => {
+    validationRecorderRef.current?.recordFrame(frame)
+  }), [guitarInput.subscribeTelemetry])
+
+  const beginValidationCapture = useCallback(() => {
+    if (validationRecorderRef.current) return
+    validationRecorderRef.current = new ValidationTelemetryRecorder(createValidationSession({
+      lesson,
+      speedPercent: speed,
+      mode,
+      calibrationMs,
+      playback: {
+        loopEnabled: loop.enabled,
+        loopStartBeat: loop.start,
+        loopEndBeat: loop.end,
+        metronome,
+        backingEnabled,
+      },
+      audio: snapshotInputDiagnostics({
+        status: guitarInput.status,
+        diagnostics: guitarInput.diagnostics,
+        sourceMode: guitarInput.inputSourceMode,
+        selectedInputDeviceId: guitarInput.selectedDeviceId,
+        selectedOutputDeviceId: guitarInput.selectedOutputDeviceId,
+        asioDriver: guitarInput.selectedAsioDriver,
+      }),
+    }))
+  }, [backingEnabled, calibrationMs, guitarInput.diagnostics, guitarInput.inputSourceMode, guitarInput.selectedAsioDriver, guitarInput.selectedDeviceId, guitarInput.selectedOutputDeviceId, guitarInput.status, lesson, loop.enabled, loop.end, loop.start, metronome, mode, speed])
+
+  const finishValidationCapture = useCallback((status: 'completed' | 'cancelled' | 'interrupted') => {
+    const recorder = validationRecorderRef.current
+    if (!recorder) return
+    recorder.recordAttempts(attemptsRef.current)
+    recorder.updateAudio(snapshotInputDiagnostics({
+      status: guitarInput.status,
+      diagnostics: guitarInput.diagnostics,
+      sourceMode: guitarInput.inputSourceMode,
+      selectedInputDeviceId: guitarInput.selectedDeviceId,
+      selectedOutputDeviceId: guitarInput.selectedOutputDeviceId,
+      asioDriver: guitarInput.selectedAsioDriver,
+    }))
+    const session = recorder.finish(status)
+    validationRecorderRef.current = null
+    void saveValidationSession(session)
+  }, [guitarInput.diagnostics, guitarInput.inputSourceMode, guitarInput.selectedAsioDriver, guitarInput.selectedDeviceId, guitarInput.selectedOutputDeviceId, guitarInput.status])
+
+  useEffect(() => {
+    if (clock.snapshot.phase === 'count-in' || clock.snapshot.phase === 'playing') beginValidationCapture()
+  }, [beginValidationCapture, clock.snapshot.phase])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const recorder = validationRecorderRef.current
+      if (!recorder) return
+      recorder.recordAttempts(attemptsRef.current)
+      void saveValidationSession(recorder.value)
+    }, 10_000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   useEffect(() => setChordFeedback(null), [target.id])
 
@@ -139,11 +235,12 @@ export function App() {
     setAttempts((previous) => {
       const next = updater(previous)
       attemptsRef.current = next
+      validationRecorderRef.current?.recordAttempts(next)
       return next
     })
   }, [])
 
-  const scoreTarget = useCallback((result: TimingResult, note: LessonNote, playedMidi = note.midi, capturedAtPerformanceMs = performance.now(), noteArticulation?: ReturnType<typeof idealArticulationEvent>) => {
+  const scoreTarget = useCallback((result: TimingResult, note: LessonNote, playedMidi = note.midi, capturedAtPerformanceMs = performance.now(), noteArticulation?: ReturnType<typeof idealArticulationEvent>, rawDeltaMs = result.deltaMs, hardwareOffsetMs = 0) => {
     if (consumedNoteIds.current.has(note.id)) return
     setTiming(result)
     setTeacherCue(Math.abs(result.deltaMs) <= 100
@@ -151,7 +248,7 @@ export function App() {
       : result.deltaMs < 0
         ? `Sei in anticipo di ${Math.abs(Math.round(result.deltaMs))} ms: aspetta il click.`
         : `Sei in ritardo di ${Math.round(result.deltaMs)} ms: prepara dito e plettro prima del click.`)
-    commitAttempts((previous) => [...previous, { noteId: note.id, expectedMidi: note.midi, playedMidi, deltaMs: result.deltaMs, correctPitch: true, capturedAtPerformanceMs, articulation: noteArticulation }])
+    commitAttempts((previous) => [...previous, { noteId: note.id, expectedMidi: note.midi, playedMidi, deltaMs: result.deltaMs, rawDeltaMs, hardwareOffsetMs, correctPitch: true, capturedAtPerformanceMs, articulation: noteArticulation }])
     if (Math.abs(result.deltaMs) > 420) {
       setStreak(0)
       return
@@ -160,11 +257,11 @@ export function App() {
     setHitIds((previous) => new Set(previous).add(note.id))
     setStreak((previous) => previous + 1)
     setXp((previous) => {
-      const next = previous + Math.round(12 * result.score)
+      const next = previous + Math.max(1, Math.round(12 * result.score / (1 + masteredExerciseRepeats * .65)))
       localStorage.setItem('riffpath-xp', String(next))
       return next
     })
-  }, [commitAttempts])
+  }, [commitAttempts, masteredExerciseRepeats])
 
   useEffect(() => {
     if (!reading?.onset || reading.confidence <= 0.7 || clock.getSnapshot().phase !== 'playing') return
@@ -203,8 +300,9 @@ export function App() {
         : `${midiToNote(reading.midi)} invece di ${match.note.name}. Torna a corda ${match.note.string}, tasto ${match.note.fret}, poi riparti.`)
       return
     }
-    scoreTarget(classifyTiming(match.deltaMs - calibrationMs, mode === 'memory' ? 70 : 100), match.note, reading.midi, captureTime)
-  }, [calibrationMs, clock.getBeatAtPerformanceTime, commitAttempts, lesson.bpm, lesson.notes, mode, reading?.capturedAtPerformanceMs, reading?.detectedAtMs, reading?.midi, reading?.onset, reading?.confidence, scoreTarget, speed, target])
+    const timingMeasurement = measureExerciseTiming(match.deltaMs, guitarInput.diagnostics.deviceLatencyMs, referenceOutputLatencyMs, verifiedHardwareOffsetMs)
+    scoreTarget(classifyTiming(timingMeasurement.effectiveDeltaMs, mode === 'memory' ? 70 : 100), match.note, reading.midi, captureTime, undefined, timingMeasurement.rawDeltaMs, timingMeasurement.hardwareOffsetMs)
+  }, [clock.getBeatAtPerformanceTime, commitAttempts, guitarInput.diagnostics.deviceLatencyMs, lesson.bpm, lesson.notes, mode, reading?.capturedAtPerformanceMs, reading?.detectedAtMs, reading?.midi, reading?.onset, reading?.confidence, referenceOutputLatencyMs, scoreTarget, speed, target, verifiedHardwareOffsetMs])
 
   useEffect(() => {
     const chord = guitarInput.chordReading
@@ -242,8 +340,9 @@ export function App() {
       return
     }
     setChordFeedback('Forma completa')
-    scoreTarget(classifyTiming(match.deltaMs - calibrationMs, mode === 'memory' ? 70 : 100), match.note, match.note.midi, captureTime)
-  }, [calibrationMs, clock.getBeatAtPerformanceTime, commitAttempts, guitarInput.chordReading, lesson.bpm, lesson.notes, mode, scoreTarget, speed])
+    const timingMeasurement = measureExerciseTiming(match.deltaMs, guitarInput.diagnostics.deviceLatencyMs, referenceOutputLatencyMs, verifiedHardwareOffsetMs)
+    scoreTarget(classifyTiming(timingMeasurement.effectiveDeltaMs, mode === 'memory' ? 70 : 100), match.note, match.note.midi, captureTime, undefined, timingMeasurement.rawDeltaMs, timingMeasurement.hardwareOffsetMs)
+  }, [clock.getBeatAtPerformanceTime, commitAttempts, guitarInput.chordReading, guitarInput.diagnostics.deviceLatencyMs, lesson.bpm, lesson.notes, mode, referenceOutputLatencyMs, scoreTarget, speed, verifiedHardwareOffsetMs])
 
   useEffect(() => {
     if (!articulation || latestArticulationId.current === articulation.id) return
@@ -255,6 +354,7 @@ export function App() {
     if (clock.snapshot.phase !== 'complete' || completionHandled.current) return
     completionHandled.current = true
     const timeout = window.setTimeout(() => {
+      finishValidationCapture('completed')
       const historyBeforeReport = readStoredReports()
       const baseReport = buildSessionReport(lesson, attemptsRef.current, consumedNoteIds.current.size, speed, currentUnit
         ? { targetAccuracy: currentUnit.targetAccuracy, targetTimingMs: currentUnit.targetTimingMs, articulationTarget: currentUnit.articulationTarget }
@@ -263,7 +363,12 @@ export function App() {
       if (!currentUnit && !lesson.adaptation) setPersonalDrill(buildWeakSpotDrill(lesson, `personal:${lesson.id}`, report.weakNoteIds)?.lesson ?? null)
       setSessionReport(report)
       setReportOpen(true)
-      setSpeed(report.recommendedSpeed)
+      if (!currentUnit) {
+        const ladderId = lesson.backingTrack?.audioId || lesson.id
+        const ladder = updateSpeedLadder(readSpeedLadder(ladderId), report.accuracy >= 80 && report.timingAverageMs <= 160)
+        saveSpeedLadder(ladderId, ladder)
+        setSpeed(ladder.step)
+      } else setSpeed(report.recommendedSpeed)
       localStorage.setItem('riffpath-last-report', JSON.stringify(report))
       const history = [...historyBeforeReport, report].slice(-100)
       localStorage.setItem('riffpath-session-history', JSON.stringify(history))
@@ -276,9 +381,10 @@ export function App() {
       }
     }, 300)
     return () => window.clearTimeout(timeout)
-  }, [clock.snapshot.phase, currentUnit, lesson, speed])
+  }, [clock.snapshot.phase, currentUnit, finishValidationCapture, lesson, speed])
 
   const reset = useCallback(() => {
+    finishValidationCapture('cancelled')
     clock.reset()
     setHitIds(new Set())
     setStreak(0)
@@ -295,7 +401,7 @@ export function App() {
     lastWrongChordReading.current = 0
     lastExtraReading.current = 0
     completionHandled.current = false
-  }, [clock.reset])
+  }, [clock.reset, finishValidationCapture])
 
   const simulateCorrectNote = useCallback(() => {
     const capturedAtPerformanceMs = performance.now()
@@ -452,6 +558,20 @@ export function App() {
     setCalibrationOpen(false)
   }
 
+  const runHardwareLoopback = useCallback(async (): Promise<AsioLoopbackResult> => {
+    if (window.riffPath?.platform !== 'win32' || !window.riffPath.runAsioLoopback) throw new Error('Loopback hardware disponibile solo con ASIO su Windows.')
+    const inputChannel = guitarInput.diagnostics.activeInputChannel
+    guitarInput.stop()
+    return window.riffPath.runAsioLoopback({ driver: guitarInput.selectedAsioDriver, inputChannel, pulses: 8 })
+  }, [guitarInput.diagnostics.activeInputChannel, guitarInput.selectedAsioDriver, guitarInput.stop])
+
+  const saveHardwareCalibration = (result: AsioLoopbackResult) => {
+    const value = calibrationFromLoopback({ ...result, inputChannel: guitarInput.diagnostics.activeInputChannel })
+    if (!value) return
+    setHardwareCalibration(value)
+    saveHardwareLoopback(value)
+  }
+
   const openLocalImport = (songId?: string) => {
     setImportTargetSongId(songId ?? null)
     setLibraryOpen(false)
@@ -494,26 +614,26 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (importOpen || pathOpen || calibrationOpen || tunerOpen || toneOpen || storageOpen || reportOpen || libraryOpen || songWorkspaceOpen || todayOpen || guidedLesson || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return
+      if (importOpen || pathOpen || calibrationOpen || hardwareCalibrationOpen || tunerOpen || toneOpen || storageOpen || reportOpen || libraryOpen || songWorkspaceOpen || todayOpen || guidedLesson || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return
       if (event.code === 'Space') { event.preventDefault(); clock.toggle() }
       if (event.code === 'Enter') simulateCorrectNote()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [calibrationOpen, clock.toggle, guidedLesson, importOpen, libraryOpen, pathOpen, reportOpen, simulateCorrectNote, songWorkspaceOpen, storageOpen, todayOpen, toneOpen, tunerOpen])
+  }, [calibrationOpen, clock.toggle, guidedLesson, hardwareCalibrationOpen, importOpen, libraryOpen, pathOpen, reportOpen, simulateCorrectNote, songWorkspaceOpen, storageOpen, todayOpen, toneOpen, tunerOpen])
 
   return (
     <div className="app-shell">
       <NavRail onSession={() => setTodayOpen(true)} onSongs={() => setSongWorkspaceOpen(true)} onTone={() => setToneOpen(true)} onTuner={() => setTunerOpen(true)} onImport={() => openLocalImport()} onLibrary={() => setLibraryOpen(true)} onPath={() => setPathOpen(true)} onProgress={() => sessionReport ? setReportOpen(true) : setPathOpen(true)} onSetup={() => setStorageOpen(true)} />
       <main className="workspace">
         <header className="topbar">
-          <div className="brand-lockup"><span className="brand-mark"><Guitar size={19} /></span><div><strong>RIFFPATH</strong><span>practice system / alpha 37</span></div></div>
+          <div className="brand-lockup"><span className="brand-mark"><Guitar size={19} /></span><div><strong>RIFFPATH</strong><span>practice system / alpha 49</span></div></div>
           <div className="player-level"><div className="level-copy"><span>Livello {String(coachPlan.level).padStart(2, '0')}</span><strong>{xp} XP</strong></div><div className="xp-track"><i style={{ width: `${Math.min(100, (xp % 250) / 2.5)}%` }} /></div><button className="icon-button" aria-label="Cambia lingua"><Languages size={18} /></button><button className="avatar" aria-label="Profilo giocatore">GP</button></div>
         </header>
 
         <div className="session-header">
           <div><span className="mission-tag"><Sparkles size={14} /> {currentUnit ? `MISSIONE ${String(currentUnit.order).padStart(2, '0')} · ${currentUnit.concept}` : 'MISSIONE PERSONALE · BRANO IMPORTATO'}</span><h1>{lesson.title}</h1><p>{lesson.subtitle} <span>•</span> {lesson.bpm} BPM <span>•</span> Accordatura standard</p></div>
-          <div className="session-stats"><Stat icon={<Target />} value={`${accuracy}%`} label="precisione" /><Stat icon={<Flame />} value={String(streak)} label="serie" accent /><Stat icon={<Gauge />} value={`${clock.snapshot.outputLatencyMs + calibrationMs} ms`} label="compensazione" /></div>
+          <div className="session-stats"><Stat icon={<Target />} value={`${accuracy}%`} label="precisione" /><Stat icon={<Flame />} value={String(streak)} label="serie" accent /><Stat icon={<Gauge />} value={`${clock.snapshot.outputLatencyMs} ms`} label="uscita audio" /></div>
         </div>
 
         <div className="mode-bar" aria-label="Modalità di pratica">
@@ -541,14 +661,16 @@ export function App() {
               <div className="tempo"><Volume2 size={17} /><strong>{Math.round(lesson.bpm * speed / 100)}</strong><span>BPM effettivi</span></div><kbd>SPAZIO</kbd>
               {lesson.backingTrack && <div className={`transport-audio-state is-${clock.backingStatus}`}><i /><span>{clock.backingStatus === 'preparing' ? 'Preparo audio…' : clock.backingStatus === 'scheduled' ? 'Brano in partenza' : clock.backingStatus === 'playing' ? 'Brano in riproduzione' : clock.backingStatus === 'missing' ? 'Audio mancante' : clock.backingStatus === 'error' ? 'Errore audio' : backingAudio.status === 'ready' ? 'Brano pronto' : 'Caricamento brano…'}</span></div>}
             </div>
-          </div>
+         </div>
 
           <div className="practice-side">
             <LiveInput status={guitarInput.status} reading={reading} chordReading={guitarInput.chordReading} articulation={articulation} articulationTarget={currentUnit?.articulationTarget} diagnostics={guitarInput.diagnostics} target={target} devices={guitarInput.devices} selectedDeviceId={guitarInput.selectedDeviceId} onSelectDevice={guitarInput.selectDevice} onStart={guitarInput.start} onStop={guitarInput.stop} onSimulate={simulateCorrectNote} />
-            <section className="setup-card">
+            <details className="secondary-tools">
+              <summary><Settings2 size={15} /><span><b>COACH E CONTROLLI</b><small>Timing, loop, metronomo e obiettivo</small></span><i>Apri</i></summary>
+              <section className="setup-card">
               <span className="eyebrow">TIMING / DISPLAY</span>
               <label><span>Fluidità <b>{clock.snapshot.fps || '—'} FPS</b></span><select value={frameRate} onChange={(event) => { const value = event.target.value as FrameRateMode; setFrameRate(value); localStorage.setItem('riffpath-fps', value) }}><option value="native">Nativa del monitor</option><option value="120">Massimo 120 FPS</option><option value="60">Massimo 60 FPS</option></select></label>
-              <label><span>Compensazione <b>{calibrationMs > 0 ? '+' : ''}{calibrationMs} ms</b></span><input type="range" min="-100" max="200" step="5" value={calibrationMs} onChange={(event) => { const value = Number(event.target.value); setCalibrationMs(value); localStorage.setItem('riffpath-calibration-ms', String(value)) }} /></label>
+              <label><span>Offset diagnostico <b>non applicato al punteggio</b></span><input type="range" min="-100" max="200" step="5" value={calibrationMs} onChange={(event) => { const value = Number(event.target.value); setCalibrationMs(value); localStorage.setItem('riffpath-calibration-ms', String(value)) }} /></label>
               <label className="check-row"><input type="checkbox" checked={metronome} onChange={(event) => setMetronome(event.target.checked)} /><span>Metronomo audio</span></label>
               {lesson.backingTrack && <div className={`backing-control is-${backingAudio.status}`}>
                 <label className="check-row"><input type="checkbox" checked={backingEnabled} disabled={backingAudio.status !== 'ready'} onChange={(event) => setBackingEnabled(event.target.checked)} /><span>{lesson.backingTrack.kind === 'no-guitar' ? 'Backing senza chitarra' : 'Brano originale'} <b>{backingAudio.status === 'ready' ? 'SINCRONO' : backingAudio.status === 'loading' ? 'CARICO…' : 'NON DISPONIBILE'}</b></span></label>
@@ -559,21 +681,24 @@ export function App() {
                 <div className={`audio-sync-health ${Math.abs(clock.snapshot.clockDriftMs) > 8 ? 'warning' : ''}`}><span>{clock.snapshot.backingMode === 'pitch-locked' ? 'PITCH LOCK · TONALITÀ INVARIATA' : 'VELOCITÀ NATIVA'}</span><b>drift {clock.snapshot.clockDriftMs > 0 ? '+' : ''}{clock.snapshot.clockDriftMs.toFixed(1)} ms</b></div>
               </div>}
               <button className="calibration-launch" onClick={() => setCalibrationOpen(true)}><Gauge size={15} /> Calibrazione guidata</button>
+              <button className="calibration-launch" onClick={() => setHardwareCalibrationOpen(true)}><Cable size={15} /> {hardwareCalibration ? `Loopback: ${hardwareCalibration.offsetMs.toFixed(1)} ms` : 'Calibrazione hardware'}</button>
               <button className="calibration-launch" onClick={() => setTunerOpen(true)}><AudioLines size={15} /> Accordatore preciso</button>
               <button className="calibration-launch tone-launch" onClick={() => setToneOpen(true)}><SlidersHorizontal size={15} /> Suono: {guitarInput.tonePreset} {guitarInput.monitoringEnabled ? '· ON' : '· OFF'}</button>
-              <p>Il clock segue l’audio; gli FPS cambiano solo la fluidità visiva. Regola la compensazione se il feedback risulta sempre in ritardo.</p>
+              <p>Il punteggio usa esclusivamente il timestamp dell’attacco dry catturato dalla Scarlett rispetto al beat previsto. L’offset qui sopra resta solo nei dati diagnostici e non altera gli esercizi.</p>
             </section>
             <section className="coach-card"><span className="eyebrow">COACH · MISSIONE ATTIVA</span><div className="coach-title"><span>{String(currentUnit?.order ?? '—').padStart(2, '0')}</span><h2>{currentUnit?.skill ?? personalCue.title}</h2></div><p>{currentUnit?.coachTip ?? personalCue.tip}</p>{teacherCue && <div className="teacher-live-cue" role="status"><Sparkles size={15} /><div><span>INDICAZIONE LIVE</span><strong>{teacherCue}</strong></div></div>}{!currentUnit && personalCue.suggestedLoop && <button className="coach-loop-action" onClick={() => setLoop({ enabled: true, ...personalCue.suggestedLoop! })}><Repeat2 /> Isola automaticamente i beat {personalCue.suggestedLoop.start}–{personalCue.suggestedLoop.end}</button>}<div className="lesson-goal"><Trophy size={18} /><div><span>Criterio di padronanza</span><strong>{masteryDescription}</strong></div></div></section>
-          </div>
-        </div>
-      </main>
+             </details>
+           </div>
+         </div>
+       </main>
       {importOpen && <ImportStudio state={songAnalysis.state} onFile={songAnalysis.loadFile} onFiles={importSongFiles} onInstallEngine={songAnalysis.setupDemucs} onSeparate={songAnalysis.separateGuitar} onTranscribe={songAnalysis.transcribe} onCreateLessons={startImportedLessons} onSuggestTone={songAnalysis.suggestToneForRange} onReset={songAnalysis.reset} onClose={() => { setImportOpen(false); setImportTargetSongId(null) }} />}
-      {pathOpen && <LearningPath currentLessonId={currentUnit?.lesson.id ?? lesson.id} completedIds={completedIds} onSelect={selectCurriculumUnit} onClose={() => setPathOpen(false)} />}
+      {pathOpen && <LearningPath currentLessonId={currentUnit?.lesson.id ?? lesson.id} completedIds={completedIds} onSelect={selectCurriculumUnit} onSongSelect={(songId) => { setPathOpen(false); openLocalImport(songId) }} onClose={() => setPathOpen(false)} />}
       {calibrationOpen && <CalibrationStudio status={guitarInput.status} reading={reading} diagnostics={guitarInput.diagnostics} currentOffset={calibrationMs} onStartInput={guitarInput.start} onSave={saveCalibration} onClose={() => setCalibrationOpen(false)} />}
+      {hardwareCalibrationOpen && <HardwareCalibrationStudio status={guitarInput.status} driver={guitarInput.selectedAsioDriver} inputChannel={guitarInput.diagnostics.activeInputChannel} onRun={runHardwareLoopback} onSave={saveHardwareCalibration} onRestartInput={() => { void guitarInput.start() }} onClose={() => setHardwareCalibrationOpen(false)} />}
       {tunerOpen && <TunerStudio status={guitarInput.status} reading={guitarInput.tunerReading} diagnostics={guitarInput.diagnostics} devices={guitarInput.devices} selectedDeviceId={guitarInput.selectedDeviceId} onSelectDevice={guitarInput.selectDevice} onStart={guitarInput.start} onStop={guitarInput.stop} onClose={() => setTunerOpen(false)} />}
-      {toneOpen && <ToneStudio status={guitarInput.status} diagnostics={guitarInput.diagnostics} inputDevices={guitarInput.devices} outputDevices={guitarInput.outputDevices} selectedInputDeviceId={guitarInput.selectedDeviceId} selectedOutputDeviceId={guitarInput.selectedOutputDeviceId} monitoringEnabled={guitarInput.monitoringEnabled} preset={guitarInput.tonePreset} volume={guitarInput.monitoringVolume} inputChannelMode={guitarInput.inputChannelMode} inputSourceMode={guitarInput.inputSourceMode} performanceProfile={guitarInput.performanceProfile} audioBackend={guitarInput.audioBackend} asioDrivers={guitarInput.asioDrivers} selectedAsioDriver={guitarInput.selectedAsioDriver} asioError={guitarInput.asioError} onSelectInput={guitarInput.selectDevice} onSelectOutput={guitarInput.selectOutputDevice} onInputChannel={guitarInput.setInputChannelMode} onPerformanceProfile={guitarInput.setPerformanceProfile} onAudioBackend={guitarInput.setAudioBackend} onAsioDriver={guitarInput.setSelectedAsioDriver} onAsioControlPanel={guitarInput.showAsioControlPanel} onStart={guitarInput.start} onStartVirtual={guitarInput.startVirtual} onTestOutput={guitarInput.testOutput} onStop={guitarInput.stop} onToggleMonitoring={guitarInput.setMonitoringEnabled} onPreset={guitarInput.setTonePreset} onVolume={guitarInput.setMonitoringVolume} onClose={() => setToneOpen(false)} />}
+      {toneOpen && <ToneStudio status={guitarInput.status} diagnostics={guitarInput.diagnostics} inputDevices={guitarInput.devices} outputDevices={guitarInput.outputDevices} selectedInputDeviceId={guitarInput.selectedDeviceId} selectedOutputDeviceId={guitarInput.selectedOutputDeviceId} monitoringEnabled={guitarInput.monitoringEnabled} preset={guitarInput.tonePreset} volume={guitarInput.monitoringVolume} noiseReduction={guitarInput.noiseReduction} inputChannelMode={guitarInput.inputChannelMode} inputSourceMode={guitarInput.inputSourceMode} performanceProfile={guitarInput.performanceProfile} audioBackend={guitarInput.audioBackend} asioDrivers={guitarInput.asioDrivers} selectedAsioDriver={guitarInput.selectedAsioDriver} asioError={guitarInput.asioError} onSelectInput={guitarInput.selectDevice} onSelectOutput={guitarInput.selectOutputDevice} onInputChannel={guitarInput.setInputChannelMode} onPerformanceProfile={guitarInput.setPerformanceProfile} onAudioBackend={guitarInput.setAudioBackend} onAsioDriver={guitarInput.setSelectedAsioDriver} onAsioControlPanel={guitarInput.showAsioControlPanel} onStart={guitarInput.start} onStartVirtual={guitarInput.startVirtual} onTestOutput={guitarInput.testOutput} onStop={guitarInput.stop} onToggleMonitoring={guitarInput.setMonitoringEnabled} onPreset={guitarInput.setTonePreset} onToneRig={guitarInput.setToneRig} onVolume={guitarInput.setMonitoringVolume} onNoiseReduction={guitarInput.setNoiseReduction} onClose={() => setToneOpen(false)} />}
       {storageOpen && <StorageStudio personalLessons={personalLessons} onLessonsChange={setPersonalLessons} onClose={() => setStorageOpen(false)} />}
-      {reportOpen && sessionReport && <SessionReport report={sessionReport} hasNext={Boolean(currentUnit ? (lesson.adaptation || nextUnit(currentUnit.id)) : personalDrill || (lesson.adaptation && personalSourceLesson) || nextSongSection(songProjects, lesson.id))} nextLabel={currentUnit ? lesson.adaptation ? 'Missione completa' : 'Prossima missione' : personalDrill ? 'Micro-riff mirato' : lesson.adaptation ? 'Torna alla sezione' : 'Sezione successiva'} onRetry={retryFromReport} onNext={continueFromReport} onClose={() => setReportOpen(false)} />}
+      {reportOpen && sessionReport && <SessionReport report={sessionReport} mastery={reportMastery} hasNext={Boolean(currentUnit ? (lesson.adaptation || nextUnit(currentUnit.id)) : personalDrill || (lesson.adaptation && personalSourceLesson) || nextSongSection(songProjects, lesson.id))} nextLabel={currentUnit ? lesson.adaptation ? 'Missione completa' : sessionReport.recommendation === 'advance' ? 'Prossima missione' : 'Prova la prossima' : personalDrill ? 'Micro-riff mirato' : lesson.adaptation ? 'Torna alla sezione' : 'Sezione successiva'} onRetry={retryFromReport} onNext={continueFromReport} onClose={() => setReportOpen(false)} />}
       {libraryOpen && <SongLibrary recommendedSongId={coachPlan.song.id} playerLevel={coachPlan.level} focus={coachPlan.focus} personalLessons={personalLessons} onOpenPersonal={openPersonalLesson} onDeletePersonal={removePersonalLesson} onImportLocal={openLocalImport} onAnalyzeFile={analyzeCatalogFile} onClose={() => setLibraryOpen(false)} />}
       {songWorkspaceOpen && <SongWorkspace lessons={personalLessons} reports={readStoredReports()} onOpen={openPersonalLesson} onImport={() => { setSongWorkspaceOpen(false); openLocalImport() }} onClose={() => setSongWorkspaceOpen(false)} />}
       {todayOpen && <TodayPanel plan={coachPlan} onStartLesson={startCoachLesson} onOpenSong={() => { setTodayOpen(false); setLibraryOpen(true) }} onImport={() => openLocalImport()} onTone={() => { setTodayOpen(false); setToneOpen(true) }} onClose={() => setTodayOpen(false)} />}
@@ -604,4 +729,12 @@ function readStoredReport(): SessionReportData | null {
 
 function readStoredReports(): SessionReportData[] {
   try { const value = JSON.parse(localStorage.getItem('riffpath-session-history') ?? '[]'); return Array.isArray(value) ? value : [] } catch { return [] }
+}
+
+function readSpeedLadder(id: string): SpeedLadderState {
+  try { const value = JSON.parse(localStorage.getItem('riffpath-speed-ladders-v1') || '{}')[id]; return value && [60, 70, 80, 90, 100].includes(value.step) ? value : { step: 60, consecutivePasses: 0, consecutiveFailures: 0 } } catch { return { step: 60, consecutivePasses: 0, consecutiveFailures: 0 } }
+}
+function saveSpeedLadder(id: string, state: SpeedLadderState) {
+  let values: Record<string, SpeedLadderState> = {}; try { values = JSON.parse(localStorage.getItem('riffpath-speed-ladders-v1') || '{}') } catch { /* replace damaged state */ }
+  localStorage.setItem('riffpath-speed-ladders-v1', JSON.stringify({ ...values, [id]: state }))
 }

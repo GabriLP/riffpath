@@ -11,6 +11,10 @@ export type NoteAttempt = {
   missingRoles?: ChordRole[]
   kind?: 'target' | 'extra'
   deltaMs: number | null
+  /** Timing after hardware-path correction, used by the score. */
+  rawDeltaMs?: number | null
+  /** Input + output latency removed from rawDeltaMs; never player reaction time. */
+  hardwareOffsetMs?: number
   correctPitch: boolean
   capturedAtPerformanceMs?: number
   articulation?: ArticulationEvent
@@ -55,7 +59,7 @@ export function buildSessionReport(
   criteria: SessionCriteria = { targetAccuracy: 85, targetTimingMs: 130 },
   priorReports: SessionReportData[] = [],
 ): SessionReportData {
-  const accuracy = Math.round((hitCount / Math.max(1, lesson.notes.length)) * 100)
+  const accuracy = performanceAccuracy(lesson.notes.length, hitCount, attempts)
   const timed = attempts.filter((attempt): attempt is NoteAttempt & { deltaMs: number } => attempt.correctPitch && attempt.deltaMs !== null)
   const timingAverageMs = timed.length ? Math.round(average(timed.map((attempt) => Math.abs(attempt.deltaMs)))) : 0
   const perfect = timed.filter((attempt) => Math.abs(attempt.deltaMs) <= 100).length
@@ -121,6 +125,15 @@ export function buildSessionReport(
     headline,
     teacherAssessment,
   }
+}
+
+/** Harmonic mean of target recall and clean-attack precision. */
+export function performanceAccuracy(targetCount: number, hitCount: number, attempts: NoteAttempt[]) {
+  const hits = Math.max(0, Math.min(targetCount, hitCount))
+  const errors = attempts.filter((attempt) => attempt.kind === 'extra' || !attempt.correctPitch).length
+  const precision = hits / Math.max(1, hits + errors)
+  const recall = hits / Math.max(1, targetCount)
+  return precision + recall ? Math.round((2 * precision * recall) / (precision + recall) * 100) : 0
 }
 
 export function attachArticulationToAttempts(attempts: NoteAttempt[], event: ArticulationEvent, toleranceMs = 140) {

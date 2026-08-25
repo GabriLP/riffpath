@@ -16,6 +16,7 @@ export function NextAction({ note, timing, countIn, chordFeedback }: { note: Les
   const chordStringDetail = `${['zero', 'una', 'due', 'tre', 'quattro', 'cinque', 'sei'][chordStrings.length]} corde`
   const finger = note.fret === 0 ? '—' : String(Math.min(note.fret, 4))
   const timingLabel = timing?.kind === 'perfect' ? 'Perfetto' : timing?.kind === 'early' ? 'Un po’ in anticipo' : timing ? 'Un po’ in ritardo' : 'In attesa'
+  const timingPosition = timing ? Math.max(2, Math.min(98, 50 + timing.deltaMs / 4)) : 50
   const technique = techniqueOf(note.technique)
   return (
     <section className={`next-action ${timing ? `timing-${timing.kind}` : ''}`} aria-live="polite">
@@ -31,9 +32,16 @@ export function NextAction({ note, timing, countIn, chordFeedback }: { note: Les
         <div className="action-note"><span>{chord ? 'ACCORDO' : 'NOTA'}</span><strong>{chord ? chordName(note) : note.name}</strong></div>
       </div>
       <div className="timing-feedback">
-        <i aria-hidden="true" />
-        <span>{chordFeedback ?? timingLabel}</span>
-        {timing && <strong>{timing.deltaMs > 0 ? '+' : ''}{timing.deltaMs} ms</strong>}
+        <div className="timing-feedback-copy">
+          <span>{chordFeedback ?? timingLabel}</span>
+          <strong>{timing ? `${timing.deltaMs > 0 ? '+' : ''}${timing.deltaMs} ms` : countIn ? String(countIn) : 'SUONA'}</strong>
+        </div>
+        <div className="timing-rail" aria-label={timing ? `Attacco ${timing.deltaMs} millisecondi rispetto al momento richiesto` : 'Suona quando la nota raggiunge la linea centrale'}>
+          <span>PRIMA</span><span className="timing-now-label">SUONA QUI</span><span>DOPO</span>
+          <i className="timing-center-line" aria-hidden="true" />
+          {timing && <b className="timing-hit-marker" style={{ left: `${timingPosition}%` }} aria-hidden="true" />}
+        </div>
+        <small>{timing ? 'Scarto del tuo attacco, dopo la compensazione audio' : 'Attacca esattamente sulla linea centrale'}</small>
       </div>
     </section>
   )

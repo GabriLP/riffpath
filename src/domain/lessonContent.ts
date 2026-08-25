@@ -41,6 +41,43 @@ function stages(prefix: string, content: Array<[string, string, string[]]>): Gui
   }))
 }
 
+function advancedLesson(config: {
+  id: string
+  unit: string
+  title: string
+  subtitle: string
+  minutes: number
+  outcomes: string[]
+  visualKind: TechniqueVisualKind
+  caption: string
+  visualTitle: string
+  ariaLabel: string
+  theory: string
+  motion: string
+  setup: string
+  drill: string
+  songBridge: string
+  review: string
+}): GuidedLesson {
+  return {
+    id: config.id,
+    curriculumUnitId: config.unit,
+    title: config.title,
+    subtitle: config.subtitle,
+    estimatedMinutes: config.minutes,
+    outcomes: config.outcomes,
+    visual: { kind: config.visualKind, caption: config.caption, title: config.visualTitle, ariaLabel: config.ariaLabel },
+    stages: stages(config.id, [
+      ['Capisci il risultato prima del gesto', config.theory, ['Ascolta la nota di partenza', 'Ascolta il risultato atteso', 'Non accelerare il movimento']],
+      ['Osserva il movimento minimo', config.motion, ['Polso e spalla rilassati', 'Dita vicine alle corde', 'La traiettoria resta ripetibile']],
+      ['Prepara una ripetizione pulita', config.setup, ['Accorda prima di iniziare', 'Prova senza metronomo', 'Elimina i rumori estranei']],
+      ['Isola il gesto', config.drill, ['Lavora su due note alla volta', 'Ripeti tre volte allo stesso volume', 'Fermati se compare tensione']],
+      ['Portalo dentro una canzone', config.songBridge, ['Apri uno dei brani associati', 'Seleziona soltanto la sezione indicata', 'Parti al 60% della velocità']],
+      ['Consolida con dati reali', config.review, ['Controlla note e timing separatamente', 'Cerca tre serie coerenti', 'Aumenta il tempo di pochi BPM']],
+    ]),
+  }
+}
+
 export const guidedLessons: GuidedLesson[] = [
   {
     id: 'pulse-foundations', curriculumUnitId: 'open-string-pulse', title: 'Il primo impulso',
@@ -210,6 +247,110 @@ export const guidedLessons: GuidedLesson[] = [
       ['La griglia resta anche nel silenzio', 'Hai consolidato il controtempo quando puoi sentire ogni suddivisione, anche dove non suoni.', ['Obiettivo 84%', 'Timing sotto 140 ms', 'Groove stoppato almeno 74%']],
     ]),
   },
+  advancedLesson({
+    id: 'slide-foundations', unit: 'slide-control', title: 'Scivolare senza perdere la nota',
+    subtitle: 'Collega due tasti con un unico attacco e un arrivo intonato.', minutes: 14,
+    outcomes: ['Mantenere la pressione durante lo slide', 'Fermarsi sul tasto bersaglio', 'Conservare volume e timing'],
+    visualKind: 'fretting', caption: 'MANO SINISTRA · SLIDE', visualTitle: 'La nota arriva sul battito',
+    ariaLabel: 'Il dito resta premuto e scivola lungo la stessa corda fino al tasto bersaglio sul battito previsto',
+    theory: 'Uno slide non è un rumore tra due note: la destinazione deve avere altezza, volume e istante precisi.',
+    motion: 'Il dito viaggia parallelo alla corda senza sollevarsi; pollice e avambraccio accompagnano il movimento.',
+    setup: 'Confronta prima le due note plettrandole separatamente, così l’orecchio conosce la destinazione.',
+    drill: 'Plettra la prima nota e raggiungi la seconda senza un nuovo colpo di plettro.',
+    songBridge: 'Come as You Are offre slide brevi e lenti; Killing in the Name li inserisce poi in un groove più pesante.',
+    review: 'L’arrivo è valido quando la nota bersaglio viene rilevata vicino al beat senza un secondo onset forte.',
+  }),
+  advancedLesson({
+    id: 'hammer-foundations', unit: 'hammer-on-control', title: 'Far nascere la nota con la sinistra',
+    subtitle: 'Un hammer-on pulito conserva tempo e volume senza riplettrare.', minutes: 14,
+    outcomes: ['Coordinare nota iniziale e dito', 'Produrre un secondo attacco chiaro', 'Evitare tensione e rumori'],
+    visualKind: 'fretting', caption: 'MANO SINISTRA · HAMMER-ON', visualTitle: 'Il dito crea il secondo attacco',
+    ariaLabel: 'Un dito cade rapidamente appena dietro il fret e produce la seconda nota senza una nuova pennata',
+    theory: 'L’energia della seconda nota viene dalla caduta rapida del dito, non da una pressione continua più forte.',
+    motion: 'Il dito percorre poca distanza e atterra appena dietro il fret con il polpastrello verticale.',
+    setup: 'Tieni pronta la nota di arrivo sopra la corda e verifica che la prima nota risuoni liberamente.',
+    drill: 'Alterna coppie plettrata–hammer-on sulle corde basse mantenendo uguale distanza ritmica.',
+    songBridge: 'Black Night trasforma il legato in una frase pentatonica; Californication lo usa con un tocco più leggero.',
+    review: 'La seconda nota deve essere corretta e leggibile senza un onset di plettro aggiuntivo.',
+  }),
+  advancedLesson({
+    id: 'pull-off-foundations', unit: 'pull-off-control', title: 'Lasciare la corda in movimento',
+    subtitle: 'Il dito si sfila e mette in vibrazione la nota inferiore.', minutes: 15,
+    outcomes: ['Preparare entrambe le note', 'Ottenere volume dal rilascio', 'Tenere ferma la nota di arrivo'],
+    visualKind: 'fretting', caption: 'MANO SINISTRA · PULL-OFF', visualTitle: 'Rilascia, non sollevare soltanto',
+    ariaLabel: 'Il dito superiore si sfila leggermente di lato mentre il dito inferiore resta stabile sul tasto di arrivo',
+    theory: 'Un pull-off efficace è una piccola pennata della mano sinistra: sollevare il dito in verticale produce poco suono.',
+    motion: 'Il dito si muove leggermente verso il pavimento mentre quello che riceve la nota resta già premuto.',
+    setup: 'Posiziona entrambe le dita prima dell’attacco e controlla che la corda non tocchi quelle vicine.',
+    drill: 'Plettra la nota alta una volta e fai emergere la nota bassa con un rilascio laterale controllato.',
+    songBridge: 'Sunshine of Your Love rende udibile il gesto in un riff lento; Windowpane è un obiettivo espressivo successivo.',
+    review: 'Le due altezze devono risultare distinte, con volume simile e senza un secondo colpo di plettro.',
+  }),
+  advancedLesson({
+    id: 'pentatonic-foundations', unit: 'minor-pentatonic-box', title: 'La prima mappa melodica',
+    subtitle: 'Attraversa la pentatonica minore di Mi e riconoscila nei riff.', minutes: 18,
+    outcomes: ['Memorizzare due note per corda', 'Cambiare corda senza saltare note', 'Usare la scala come materiale musicale'],
+    visualKind: 'string-crossing', caption: 'SEI CORDE · PENTATONICA', visualTitle: 'Una forma, molte frasi',
+    ariaLabel: 'Il plettro attraversa le sei corde mentre la mano sinistra segue la prima posizione della pentatonica minore di Mi',
+    theory: 'La pentatonica è una mappa di cinque suoni, non una gara di velocità: molti riff rock ne scelgono poche note.',
+    motion: 'Lo sguardo anticipa la corda successiva e la mano destra conserva una traiettoria piccola.',
+    setup: 'Memorizza una coppia di corde alla volta e pronuncia il numero del tasto mentre la suoni.',
+    drill: 'Sali e scendi lentamente senza fermarti sul cambio di corda e senza lasciare risuonare corde estranee.',
+    songBridge: 'Smoke on the Water e Sunshine of Your Love mostrano come poche note della mappa diventino riff memorabili.',
+    review: 'La scala è pronta quando salita e discesa mantengono ordine, pulizia e intervalli regolari.',
+  }),
+  advancedLesson({
+    id: 'bend-foundations', unit: 'bend-target', title: 'Piegare verso una nota vera',
+    subtitle: 'Usa l’orecchio e il rilevatore per raggiungere un bersaglio preciso.', minutes: 16,
+    outcomes: ['Confrontare nota reale e nota piegata', 'Raggiungere un semitono', 'Rilasciare senza rumori'],
+    visualKind: 'fretting', caption: 'CORDA 3 · BEND', visualTitle: 'Il tasto 2 raggiunge il suono del tasto 3',
+    ariaLabel: 'La corda al secondo tasto viene spinta lateralmente finché raggiunge la stessa altezza della nota di riferimento al terzo tasto',
+    theory: 'Il bend è intonato soltanto quando raggiunge una nota bersaglio; la quantità di movimento cambia da chitarra a chitarra.',
+    motion: 'Anulare, medio e indice spingono insieme mentre il polso ruota e il pollice stabilizza il manico.',
+    setup: 'Suona più volte il tasto 3 come riferimento, poi torna al tasto 2 senza perdere quel suono interno.',
+    drill: 'Alterna riferimento e bend di un semitono, lasciando al software il tempo di leggere il centro della nota.',
+    songBridge: 'School introduce un bend riconoscibile; Scar Tissue richiede poi maggiore sensibilità di intonazione.',
+    review: 'Il giudizio usa l’altezza realmente acquisita: non basta muovere la corda, bisogna raggiungere il cent corretto.',
+  }),
+  advancedLesson({
+    id: 'vibrato-foundations', unit: 'vibrato-control', title: 'Far respirare una nota',
+    subtitle: 'Aggiungi un’oscillazione regolare senza perdere il centro.', minutes: 16,
+    outcomes: ['Stabilizzare prima l’intonazione', 'Creare oscillazioni regolari', 'Controllare ampiezza e durata'],
+    visualKind: 'fretting', caption: 'SUSTAIN · VIBRATO', visualTitle: 'Il centro resta fermo',
+    ariaLabel: 'Il dito oscilla lentamente attorno alla nota centrale mentre la corda continua a risuonare senza nuovi attacchi',
+    theory: 'Il vibrato non nasconde una nota stonata: parte da un centro stabile e oscilla in modo intenzionale.',
+    motion: 'Il polso produce piccole rotazioni regolari; il dito non scorre avanti e indietro tra i tasti.',
+    setup: 'Mantieni prima una nota lunga senza vibrato e ascolta il suo centro fino alla fine del sustain.',
+    drill: 'Aggiungi poche oscillazioni lente nella seconda metà della nota, poi torna al centro.',
+    songBridge: 'Le note lunghe di Iron Man permettono di iniziare; Scar Tissue e Windowpane richiedono più controllo espressivo.',
+    review: 'Per ora note, onset e sustain sono vincolanti; la qualità fine dell’oscillazione resta un feedback, non un blocco.',
+  }),
+  advancedLesson({
+    id: 'rests-foundations', unit: 'rests-and-muting', title: 'Suonare anche il silenzio',
+    subtitle: 'Decidi con precisione quando una nota deve finire.', minutes: 16,
+    outcomes: ['Arrestare il sustain', 'Contare durante le pause', 'Ripartire sul beat previsto'],
+    visualKind: 'palm-muting', caption: 'ATTACCO · STOP · SPAZIO', visualTitle: 'Il silenzio ha una durata',
+    ariaLabel: 'La mano ferma la corda dopo un attacco breve e conserva la pulsazione durante lo spazio prima della nota successiva',
+    theory: 'Una pausa non è tempo vuoto: ha un inizio e una fine misurabili come quelli di una nota.',
+    motion: 'La mano sinistra rilascia pressione e la destra può appoggiarsi sulle corde senza colpi o rimbalzi.',
+    setup: 'Conta gli ottavi ad alta voce e marca con la voce anche le posizioni in cui non devi suonare.',
+    drill: 'Alterna due colpi corti e uno spazio completo, ascoltando se la coda invade la pausa.',
+    songBridge: 'Song 2 e Smells Like Teen Spirit fanno sentire chiaramente quanto gli stop rendano potente un riff.',
+    review: 'Il software confronta onset e decadimento: la nota corretta ma troppo lunga non vale come stop pulito.',
+  }),
+  advancedLesson({
+    id: 'mixed-riff-foundations', unit: 'mixed-technique-riff', title: 'Costruire una frase completa',
+    subtitle: 'Collega tecniche già apprese senza perdere tempo e intenzione.', minutes: 20,
+    outcomes: ['Studiare per micro-sezioni', 'Passare tra tecniche diverse', 'Sostenere un riff completo'],
+    visualKind: 'syncopation', caption: 'RIFF · TECNICHE MISTE', visualTitle: 'Ogni gesto serve la frase',
+    ariaLabel: 'Una griglia di riff combina note stoppate, hammer-on, pull-off, cambi di corda e slide in una frase completa',
+    theory: 'Un riff reale non verifica una tecnica isolata: richiede di scegliere il gesto giusto senza interrompere la frase.',
+    motion: 'La mano destra conserva la griglia mentre la sinistra alterna pressione, rilascio e spostamento.',
+    setup: 'Dividi la frase in blocchi di due battute e identifica la tecnica richiesta da ogni nota.',
+    drill: 'Ripeti ogni blocco finché note e timing sono stabili, poi sovrapponi l’ultima nota al blocco successivo.',
+    songBridge: 'Paranoid è il primo ponte; Bombtrack aggiunge groove e Pull Me Under resta un obiettivo di lungo periodo.',
+    review: 'Completa tre passaggi coerenti: il punteggio separa errori di nota, timing e articolazione per indicare cosa ripassare.',
+  }),
 ]
 
 export function guidedLessonForUnit(unitId: string) {

@@ -6,6 +6,7 @@ const MIN_GUITAR_MIDI = 40
 const MAX_GUITAR_MIDI = 88
 const ONSET_GROUP_SECONDS = 0.055
 const MERGE_GAP_SECONDS = 0.035
+const GUITAR_STRING_COUNT = 6
 
 export function refineTranscription(input: RawTranscribedNote[]): RawTranscribedNote[] {
   const sanitized = input
@@ -21,8 +22,8 @@ export function refineTranscription(input: RawTranscribedNote[]): RawTranscribed
     .sort((a, b) => a.startTimeSeconds - b.startTimeSeconds || a.pitchMidi - b.pitchMidi)
 
   const merged = mergeFragmentedNotes(sanitized)
-  const grouped = assignOnsetGroups(merged)
-  return grouped.map(addReliability)
+  const grouped = assignOnsetGroups(merged).map(addReliability)
+  return limitImpossiblePolyphony(grouped)
 }
 
 function mergeFragmentedNotes(notes: RawTranscribedNote[]) {
@@ -60,12 +61,48 @@ function addReliability(note: RawTranscribedNote): RawTranscribedNote {
   const durationScore = clamp01((note.durationSeconds - 0.035) / 0.18)
   const bendSpread = robustSpread(note.pitchBends)
   const bendScore = clamp01(1 - bendSpread / 3.5)
-  const confidence = round3(amplitudeScore * 0.58 + durationScore * 0.24 + bendScore * 0.18)
+  // The native decoder reports a confidence derived independently from the
+  // onset and frame heads. Keep that evidence separate from amplitude: a loud
+  // harmonic is not necessarily a correctly identified fundamental.
+  const modelScore = clamp01(note.confidence ?? note.amplitude)
+  const confidence = round3(modelScore * 0.46 + amplitudeScore * 0.28 + durationScore * 0.16 + bendScore * 0.1)
   const reviewReasons: TranscriptionReviewReason[] = []
   if (amplitudeScore < 0.35) reviewReasons.push('weak')
   if (note.durationSeconds < 0.07) reviewReasons.push('short')
   if (bendSpread > 3.5) reviewReasons.push('unstable-bend')
+  if (note.confidence !== undefined && modelScore < 0.48) reviewReasons.push('low-model-confidence')
   return { ...note, confidence, reviewReasons }
+}
+
+function limitImpossiblePolyphony(notes: RawTranscribedNote[]) {
+  const groups = new Map<number, RawTranscribedNote[]>()
+  for (const note of notes) {
+    const key = note.onsetGroup ?? -1
+    groups.set(key, [...(groups.get(key) ?? []), note])
+  }
+  const retained = new Set<RawTranscribedNote>()
+  for (const group of groups.values()) {
+    if (group.length <= GUITAR_STRING_COUNT) {
+      group.forEach((note) => retained.add(note))
+      continue
+    }
+    // A single guitar cannot start more than six independent notes. Preserve
+    // the six detections with the strongest joint model/duration evidence;
+    // otherwise the fingering optimizer would reject the whole chord.
+    group
+      .sort((left, right) => recognitionScore(right) - recognitionScore(left) || left.pitchMidi - right.pitchMidi)
+      .slice(0, GUITAR_STRING_COUNT)
+      .forEach((note) => {
+        note.reviewReasons = [...new Set([...(note.reviewReasons ?? []), 'crowded-onset' as const])]
+        note.confidence = round3((note.confidence ?? 0) * .86)
+        retained.add(note)
+      })
+  }
+  return notes.filter((note) => retained.has(note))
+}
+
+function recognitionScore(note: RawTranscribedNote) {
+  return (note.confidence ?? 0) * .7 + clamp01(note.durationSeconds / .25) * .2 + note.amplitude * .1
 }
 
 function robustSpread(values: number[]) {

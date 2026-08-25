@@ -6,11 +6,14 @@ import type { SongAnalysisState, TranscribedNote } from './types'
 import { saveBackingAudio } from '../audio/backingAudioStore'
 import { analyzeToneProfile } from '../domain/tone'
 import { buildFingeringPreferences, readTranscriptionCorrections } from '../domain/transcriptionLearning'
+import { optimizeTabWithNativeCore } from './nativeTabOptimizer'
+import { songCatalog } from '../domain/songCatalog'
 
 const initialState: SongAnalysisState = {
   phase: 'idle',
   progress: 0,
   metadata: null,
+  identity: null,
   previewUrl: null,
   notes: [],
   source: 'mix',
@@ -47,13 +50,15 @@ export function useSongAnalysis() {
     previewUrlRef.current = URL.createObjectURL(file)
     setState((previous) => ({ ...initialState, phase: 'decoding', demucs: previous.demucs }))
     try {
-      const decoded = await decodeSong(file)
+      const identityPromise = window.riffPath?.identifySong(file, songCatalog.map((song) => ({ id: song.id, artist: song.artist, title: song.title }))).catch(() => null) ?? Promise.resolve(null)
+      const [decoded, identity] = await Promise.all([decodeSong(file), identityPromise])
       const isBuiltInDemo = file.name === 'RiffPath Guitar Demo.wav'
       samplesRef.current = decoded.monoSamples
       setState((previous) => ({
         phase: isBuiltInDemo ? 'separated' : 'ready',
         progress: 0,
         metadata: decoded.metadata,
+        identity,
         previewUrl: previewUrlRef.current,
         notes: [],
         source: isBuiltInDemo ? 'guitar' : 'mix',
@@ -106,16 +111,35 @@ export function useSongAnalysis() {
     }
   }, [])
 
-  const transcribe = useCallback(() => {
+  const transcribe = useCallback(async () => {
     const samples = samplesRef.current
     if (!samples) return
 
     workerRef.current?.terminate()
-    const worker = new Worker(new URL('./analysis.worker.ts', import.meta.url), { type: 'module' })
-    workerRef.current = worker
     setState((previous) => ({ ...previous, phase: 'transcribing', progress: 0, error: null }))
 
-    worker.onmessage = (event: MessageEvent<{
+    const finish = async (rawNotes: Omit<TranscribedNote, 'string' | 'fret'>[]) => {
+      const preferences = buildFingeringPreferences(readTranscriptionCorrections(localStorage))
+      const refined = refineTranscription(rawNotes)
+      const notes = await optimizeTabWithNativeCore(refined, preferences) ?? mapNotesToFretboard(refined, preferences)
+      setState((previous) => ({ ...previous, phase: 'complete', progress: 1, notes }))
+    }
+
+    if (window.riffPath?.transcribeNative) {
+      try {
+        setState((previous) => ({ ...previous, progress: .08 }))
+        const result = await window.riffPath.transcribeNative(samples)
+        await finish(result.notes)
+        return
+      } catch {
+        setState((previous) => ({ ...previous, progress: 0 }))
+      }
+    }
+
+    const worker = new Worker(new URL('./analysis.worker.ts', import.meta.url), { type: 'module' })
+    workerRef.current = worker
+
+    worker.onmessage = async (event: MessageEvent<{
       type: 'progress' | 'complete' | 'error'
       progress?: number
       notes?: Omit<TranscribedNote, 'string' | 'fret'>[]
@@ -124,9 +148,7 @@ export function useSongAnalysis() {
       if (event.data.type === 'progress') {
         setState((previous) => ({ ...previous, progress: event.data.progress ?? 0 }))
       } else if (event.data.type === 'complete') {
-        const preferences = buildFingeringPreferences(readTranscriptionCorrections(localStorage))
-        const notes = mapNotesToFretboard(refineTranscription(event.data.notes ?? []), preferences)
-        setState((previous) => ({ ...previous, phase: 'complete', progress: 1, notes }))
+        await finish(event.data.notes ?? [])
         worker.terminate()
         workerRef.current = null
       } else {

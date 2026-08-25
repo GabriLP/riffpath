@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { starterLesson } from './lesson'
-import { attachArticulationToAttempts, buildSessionReport, median } from './sessionAnalytics'
+import { attachArticulationToAttempts, buildSessionReport, median, performanceAccuracy } from './sessionAnalytics'
 import { idealArticulationEvent } from './articulation'
 
 describe('session analytics', () => {
@@ -26,6 +26,16 @@ describe('session analytics', () => {
     ], 0, 80)
     expect(report.wrongPitch).toBe(1)
     expect(report.extraAttacks).toBe(1)
+  })
+
+  it('reduces accuracy when correct notes are surrounded by wrong or extra attacks', () => {
+    const clean = starterLesson.notes.map((note) => ({ noteId: note.id, expectedMidi: note.midi, playedMidi: note.midi, deltaMs: 0, correctPitch: true }))
+    const noisy = [...clean,
+      { noteId: null, expectedMidi: null, playedMidi: 48, deltaMs: null, correctPitch: false, kind: 'extra' as const },
+      { noteId: starterLesson.notes[0].id, expectedMidi: starterLesson.notes[0].midi, playedMidi: 41, deltaMs: 0, correctPitch: false },
+    ]
+    expect(performanceAccuracy(starterLesson.notes.length, starterLesson.notes.length, clean)).toBe(100)
+    expect(performanceAccuracy(starterLesson.notes.length, starterLesson.notes.length, noisy)).toBeLessThan(100)
   })
 
   it('uses the active mission criteria for progression', () => {

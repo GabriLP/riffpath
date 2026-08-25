@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "dgSpecHash": "hiCqAJ9H1Z4=",
+  "dgSpecHash": "Vq0Q2Cj29dw=",
   "success": true,
-  "projectFilePath": "C:\\Users\\Gabri\\Documents\\Codex\\2026-07-29\\se\\tools\\asio-host\\RiffPath.AsioHost.csproj",
+  "projectFilePath": "C:\\Users\\Gabri\\.vscode\\projects\\riffpath\\tools\\asio-host\\RiffPath.AsioHost.csproj",
   "expectedPackageFiles": [
     "C:\\Users\\Gabri\\.nuget\\packages\\microsoft.net.illink.tasks\\8.0.30\\microsoft.net.illink.tasks.8.0.30.nupkg.sha512",
     "C:\\Users\\Gabri\\.nuget\\packages\\naudio\\2.3.0\\naudio.2.3.0.nupkg.sha512",

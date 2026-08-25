@@ -1,17 +1,17 @@
 {
   "format": 1,
   "restore": {
-    "C:\\Users\\Gabri\\Documents\\Codex\\2026-07-29\\se\\tools\\asio-host\\RiffPath.AsioHost.csproj": {}
+    "C:\\Users\\Gabri\\.vscode\\projects\\riffpath\\tools\\asio-host\\RiffPath.AsioHost.csproj": {}
   },
   "projects": {
-    "C:\\Users\\Gabri\\Documents\\Codex\\2026-07-29\\se\\tools\\asio-host\\RiffPath.AsioHost.csproj": {
+    "C:\\Users\\Gabri\\.vscode\\projects\\riffpath\\tools\\asio-host\\RiffPath.AsioHost.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "C:\\Users\\Gabri\\Documents\\Codex\\2026-07-29\\se\\tools\\asio-host\\RiffPath.AsioHost.csproj",
+        "projectUniqueName": "C:\\Users\\Gabri\\.vscode\\projects\\riffpath\\tools\\asio-host\\RiffPath.AsioHost.csproj",
         "projectName": "RiffPath.AsioHost",
-        "projectPath": "C:\\Users\\Gabri\\Documents\\Codex\\2026-07-29\\se\\tools\\asio-host\\RiffPath.AsioHost.csproj",
+        "projectPath": "C:\\Users\\Gabri\\.vscode\\projects\\riffpath\\tools\\asio-host\\RiffPath.AsioHost.csproj",
         "packagesPath": "C:\\Users\\Gabri\\.nuget\\packages\\",
-        "outputPath": "C:\\Users\\Gabri\\Documents\\Codex\\2026-07-29\\se\\tools\\asio-host\\obj\\",
+        "outputPath": "C:\\Users\\Gabri\\.vscode\\projects\\riffpath\\tools\\asio-host\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
           "C:\\Users\\Gabri\\AppData\\Roaming\\NuGet\\NuGet.Config"
@@ -84,7 +84,7 @@
               "privateAssets": "all"
             }
           },
-          "runtimeIdentifierGraphPath": "C:\\Users\\Gabri\\Documents\\Codex\\2026-07-29\\se\\work\\dotnet-sdk\\sdk\\8.0.424/PortableRuntimeIdentifierGraph.json"
+          "runtimeIdentifierGraphPath": "C:\\Users\\Gabri\\.vscode\\projects\\riffpath\\work\\dotnet-sdk\\sdk\\8.0.424/PortableRuntimeIdentifierGraph.json"
         }
       },
       "runtimes": {

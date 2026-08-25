@@ -5,6 +5,8 @@ import { tonePresets, type TonePresetId } from '../domain/tone'
 import { assessAudioHealth } from '../domain/audioHealth'
 import type { InputChannelMode } from '../audio/inputChannel'
 import { runVirtualLab } from '../domain/virtualLab'
+import { ToneMatchPanel } from './ToneMatchPanel'
+import type { ToneRig, ToneRigMode } from '../domain/toneRig'
 
 type Props = {
   status: InputStatus
@@ -16,6 +18,7 @@ type Props = {
   monitoringEnabled: boolean
   preset: TonePresetId
   volume: number
+  noiseReduction: number
   inputChannelMode: InputChannelMode
   inputSourceMode: InputSourceMode
   performanceProfile: AudioPerformanceProfile
@@ -30,6 +33,8 @@ type Props = {
   onToggleMonitoring: (enabled: boolean) => void
   onPreset: (preset: TonePresetId) => void
   onVolume: (volume: number) => void
+  onNoiseReduction: (value: number) => void
+  onToneRig: (rig: ToneRig, mode: ToneRigMode) => void
   onInputChannel: (mode: InputChannelMode) => void
   onPerformanceProfile: (profile: AudioPerformanceProfile) => void
   onAudioBackend: (backend: AudioBackend) => void
@@ -41,6 +46,8 @@ type Props = {
 }
 
 export function ToneStudio(props: Props) {
+  const isLinux = window.riffPath?.platform === 'linux'
+  const nativeBackendLabel = isLinux ? 'PipeWire nativo' : 'ASIO nativo'
   const latency = props.diagnostics.monitoringLatencyMs
   const latencyClass = latency === null ? 'unknown' : latency <= 12 ? 'good' : latency <= 22 ? 'ok' : 'high'
   const selectedInput = props.inputDevices.find((device) => device.deviceId === props.selectedInputDeviceId)
@@ -67,7 +74,7 @@ export function ToneStudio(props: Props) {
       <div className="tone-body">
         <section className="tone-routing">
           <span className="eyebrow"><Route size={12} /> ROUTING {props.inputSourceMode === 'virtual' && <b>· VIRTUAL LAB</b>}</span>
-          <label><span>Motore audio</span><select value={props.audioBackend} onChange={(event) => props.onAudioBackend(event.target.value as AudioBackend)}><option value="asio" disabled={!props.asioDrivers.length}>ASIO nativo</option><option value="wasapi">WASAPI / FiiO</option></select></label>
+          <label><span>Motore audio</span><select value={props.audioBackend} onChange={(event) => props.onAudioBackend(event.target.value as AudioBackend)}><option value="asio" disabled={!props.asioDrivers.length}>{nativeBackendLabel}</option><option value="wasapi">{isLinux ? 'Web Audio / PipeWire' : 'WASAPI / FiiO'}</option></select></label>
           {props.audioBackend === 'asio'
             ? <label><span>Driver ASIO</span><select value={props.selectedAsioDriver} onChange={(event) => props.onAsioDriver(event.target.value)}>{props.asioDrivers.map((driver) => <option value={driver} key={driver}>{driver}</option>)}</select></label>
             : <label><span>Ingresso</span><select value={props.selectedInputDeviceId} onChange={(event) => props.onSelectInput(event.target.value)}><option value="">Predefinito</option>{props.inputDevices.map((device) => <option value={device.deviceId} key={device.deviceId}>{device.label || 'Ingresso audio'}</option>)}</select></label>}
@@ -97,6 +104,7 @@ export function ToneStudio(props: Props) {
           })}</div>
           <div className="rack-chain"><span>GATE</span><i /><span>PREAMP</span><i /><span>CAB</span><i /><span>ROOM / DELAY</span><i /><span>LIMITER</span></div>
           <label className="tone-volume"><span>Volume cuffie <b>{Math.round(props.volume / .85 * 100)}%</b></span><input type="range" min="0" max="0.85" step="0.01" value={props.volume} onChange={(event) => props.onVolume(Number(event.target.value))} /></label>
+          {props.audioBackend === 'asio' && <label className="tone-volume"><span>Riduzione fruscio <b>{Math.round(props.noiseReduction * 100)}%</b></span><input type="range" min="0" max="1" step="0.05" value={props.noiseReduction} onChange={(event) => props.onNoiseReduction(Number(event.target.value))} /><small>Expander adattivo sul solo ascolto; non altera note o timing.</small></label>}
           <button className={`monitor-arm ${props.monitoringEnabled ? 'armed' : ''}`} disabled={props.status !== 'listening'} onClick={() => props.onToggleMonitoring(!props.monitoringEnabled)}><Power /><span>{props.monitoringEnabled ? 'MONITOR EFFETTI ATTIVO' : 'ATTIVA MONITOR EFFETTI'}</span></button>
           {props.inputSourceMode === 'virtual' && <div className={`virtual-report ${labReport.passed === labReport.total ? 'passed' : 'failed'}`}><CheckCircle2 /><div><span>AUTO TEST</span><strong>{labReport.passed}/{labReport.total} controlli superati</strong><small>7 pitch E2–E4 · soglie · rumore · timing</small></div></div>}
           {props.status !== 'listening' && <div className="tone-start-actions"><button className="tone-start" onClick={props.onStart}><Headphones /> Collega ingresso</button><button className="virtual-start" onClick={props.onStartVirtual}><FlaskConical /> Prova riff virtuale</button></div>}
@@ -104,6 +112,7 @@ export function ToneStudio(props: Props) {
           <p>Parti con volume basso. Se usi il FiiO K3, selezionalo qui oppure impostalo come uscita predefinita di Windows.</p>
         </section>
       </div>
+      <ToneMatchPanel onApply={props.onToneRig} />
     </section>
   </div>
 }

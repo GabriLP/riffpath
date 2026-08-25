@@ -1,0 +1,18 @@
+[package]
+name = "riffpath-transcription-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ort = { version = "2.0.0-rc.13", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-native", "api-27"] }
+
+[target.'cfg(windows)'.dependencies]
+ort = { version = "2.0.0-rc.13", default-features = false, features = ["directml"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

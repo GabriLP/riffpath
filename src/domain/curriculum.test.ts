@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { curriculum, curriculumChapters, hasMasteredUnit, isUnitUnlocked, nextUnit } from './curriculum'
+import { curriculum, curriculumChapters, hasMasteredUnit, isUnitUnlocked, masteryChecks, nextUnit } from './curriculum'
 import { chordMatches } from './chord'
 import { totalBeats } from './lesson'
 
@@ -19,6 +19,12 @@ describe('curriculum progression', () => {
     expect(hasMasteredUnit(unit, { accuracy: 80, timingAverageMs: 160 })).toBe(true)
     expect(hasMasteredUnit(unit, { accuracy: 74, timingAverageMs: 160 })).toBe(false)
     expect(hasMasteredUnit(unit, { accuracy: 80, timingAverageMs: 181 })).toBe(false)
+  })
+
+  it('explains each mastery gate independently', () => {
+    const unit = curriculum[0]
+    expect(masteryChecks(unit, { accuracy: 80, timingAverageMs: 240, articulationAccuracy: 40 })).toEqual({ accuracy: true, timing: false, articulation: false, mastered: false })
+    expect(masteryChecks(unit, { accuracy: 80, timingAverageMs: 180, articulationAccuracy: 70 })).toEqual({ accuracy: true, timing: true, articulation: true, mastered: true })
   })
 
   it('requires articulation evidence for technique-specific missions', () => {
@@ -52,7 +58,7 @@ describe('curriculum progression', () => {
 
   it('starts chapter two with a complete G–D–Em–C loop', () => {
     const loop = curriculum.find((unit) => unit.id === 'four-chord-loop')!
-    expect(curriculumChapters).toHaveLength(3)
+    expect(curriculumChapters).toHaveLength(5)
     expect(loop).toMatchObject({ chapter: 2, order: 8, targetAccuracy: 78 })
     expect(loop.lesson.notes.map((note) => note.chordName)).toEqual(['G', 'D', 'Em', 'C', 'G', 'D', 'Em', 'C'])
     expect(loop.lesson.notes.map((note) => note.beat)).toEqual([0, 2, 4, 6, 8, 10, 12, 14])
@@ -107,5 +113,20 @@ describe('curriculum progression', () => {
     expect(groove.lesson.notes.every((note) => note.duration === .5)).toBe(true)
     expect(groove.lesson.notes.every((note) => note.requiredMidis?.length === 2)).toBe(true)
     expect(totalBeats(groove.lesson)).toBe(8)
+  })
+
+  it('continues through expressive technique and a mixed final riff', () => {
+    expect(curriculum).toHaveLength(20)
+    expect(curriculum.map((unit) => unit.order)).toEqual(Array.from({ length: 20 }, (_, index) => index + 1))
+    const slide = curriculum.find((unit) => unit.id === 'slide-control')!
+    const hammer = curriculum.find((unit) => unit.id === 'hammer-on-control')!
+    const pullOff = curriculum.find((unit) => unit.id === 'pull-off-control')!
+    const bend = curriculum.find((unit) => unit.id === 'bend-target')!
+    const finalRiff = curriculum.find((unit) => unit.id === 'mixed-technique-riff')!
+    expect(slide.lesson.notes.some((note) => note.technique === 'slide')).toBe(true)
+    expect(hammer.lesson.notes.some((note) => note.technique === 'hammer-on')).toBe(true)
+    expect(pullOff.lesson.notes.some((note) => note.technique === 'pull-off')).toBe(true)
+    expect(bend.lesson.notes.some((note) => note.technique === 'bend' && note.midi === 58 && note.fret === 2)).toBe(true)
+    expect(new Set(finalRiff.lesson.notes.map((note) => note.technique))).toEqual(new Set(['palm-mute', 'hammer-on', 'pull-off', 'slide', undefined]))
   })
 })

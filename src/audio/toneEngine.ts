@@ -1,9 +1,11 @@
 import { makeDriveCurve, tonePresets, type TonePresetId } from '../domain/tone'
+import type { ToneRig } from '../domain/toneRig'
 
 export type ToneEngine = {
   input: AudioNode
   setEnabled: (enabled: boolean) => void
   setPreset: (preset: TonePresetId) => void
+  setRig: (rig: ToneRig) => void
   setVolume: (volume: number) => void
   dispose: () => void
 }
@@ -94,6 +96,30 @@ export function createToneEngine(context: AudioContext, gate: AudioWorkletNode, 
     input,
     setEnabled(enabled) { master.gain.setTargetAtTime(enabled ? 1 : 0, context.currentTime, enabled ? .012 : .006) },
     setPreset,
+    setRig(rig) {
+      const now = context.currentTime
+      const byType = (type: string) => rig.modules.find((module) => module.type === type && module.enabled)
+      const gateModule = byType('gate'); const compressorModule = byType('compressor'); const driveModule = rig.modules.find((module) => ['boost', 'overdrive', 'distortion', 'fuzz'].includes(module.type) && module.enabled)
+      const eqModule = byType('eq'); const ampModule = byType('amp'); const cabinetModule = byType('cabinet-ir'); const delayModule = byType('delay'); const reverbModule = byType('reverb'); const wahModule = byType('wah')
+      const numeric = (module: typeof gateModule, key: string, fallback: number) => typeof module?.parameters[key] === 'number' ? Number(module.parameters[key]) : fallback
+      gate.parameters.get('threshold')?.setTargetAtTime(Math.pow(10, numeric(gateModule, 'thresholdDb', -56) / 20), now, .02)
+      compressor.threshold.setTargetAtTime(numeric(compressorModule, 'thresholdDb', -24), now, .02)
+      compressor.ratio.setTargetAtTime(numeric(compressorModule, 'ratio', 3), now, .02)
+      compressor.attack.setTargetAtTime(numeric(compressorModule, 'attackMs', 5) / 1000, now, .02)
+      compressor.release.setTargetAtTime(numeric(compressorModule, 'releaseMs', 90) / 1000, now, .02)
+      const driveAmount = numeric(driveModule, 'drive', numeric(ampModule, 'gain', .45))
+      preamp.gain.setTargetAtTime(.8 + numeric(ampModule, 'gain', .45) * 2.2 + numeric(driveModule, 'inputCorrectionDb', 0) / 12, now, .018)
+      drive.curve = makeDriveCurve(driveAmount * (driveModule?.type === 'fuzz' ? 17 : driveModule?.type === 'distortion' ? 12 : driveModule?.type === 'overdrive' ? 7 : 2.5))
+      bass.gain.setTargetAtTime(numeric(eqModule, 'lowDb', 0), now, .025)
+      mid.frequency.setTargetAtTime(numeric(eqModule, 'midHz', wahModule ? 360 + numeric(wahModule, 'position', .5) * 1740 : 1_100), now, .025)
+      mid.gain.setTargetAtTime(numeric(eqModule, 'midDb', 0) + (wahModule ? numeric(wahModule, 'resonance', 7) : 0), now, .025)
+      treble.gain.setTargetAtTime(numeric(eqModule, 'highDb', 0) + numeric(eqModule, 'calibrationTiltDb', 0), now, .025)
+      presence.gain.setTargetAtTime((numeric(ampModule, 'presence', .5) - .5) * 6, now, .025)
+      const cabinetMix = numeric(cabinetModule, 'mix', 1); cabinetDry.gain.setTargetAtTime(1 - cabinetMix, now, .025); cabinetWet.gain.setTargetAtTime(cabinetMix, now, .025)
+      delay.delayTime.setTargetAtTime(numeric(delayModule, 'timeMs', 250) / 1000, now, .025); delayWet.gain.setTargetAtTime(delayModule ? numeric(delayModule, 'mix', .1) : 0, now, .025); delayFeedback.gain.setTargetAtTime(numeric(delayModule, 'feedback', .2), now, .025)
+      roomWet.gain.setTargetAtTime(reverbModule ? numeric(reverbModule, 'mix', .1) : 0, now, .025)
+      direct.gain.setTargetAtTime(Math.pow(10, rig.output.gainDb / 20), now, .025)
+    },
     setVolume(volume) { output.gain.setTargetAtTime(Math.max(0, Math.min(.85, volume)), context.currentTime, .018) },
     dispose() { nodes.forEach((node) => { try { node.disconnect() } catch { /* already disconnected */ } }) },
   }

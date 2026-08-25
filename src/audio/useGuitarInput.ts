@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { audioTimeToPerformanceMs } from './audioTimeline'
+import { audioTimeToSchedulingPerformanceMs } from './audioTimeline'
 import { frequencyToMidi, midiToFrequency, midiToNote, type PitchReading } from './pitch'
 import { assessInputQuality, type InputQuality, type InputQualitySample } from './inputQuality'
 import type { PolyphonicPitch, PolyphonicReading } from './polyphonicPitch'
@@ -9,6 +9,8 @@ import { estimateMonitoringLatencyMs, type TonePresetId } from '../domain/tone'
 import { createToneEngine, type ToneEngine } from './toneEngine'
 import { channelParameter, type InputChannelMode } from './inputChannel'
 import { createAsioClockSync, mapAsioTelemetryTime, synchronizeAsioReady } from './asioTimeline'
+import type { InputTelemetryFrame, InputTelemetryListener } from './inputTelemetry'
+import type { ToneRig, ToneRigMode } from '../domain/toneRig'
 
 export type InputStatus = 'idle' | 'requesting' | 'listening' | 'denied' | 'error'
 export type InputSourceMode = 'hardware' | 'virtual'
@@ -73,10 +75,14 @@ export function useGuitarInput() {
   const [monitoringEnabled, setMonitoringEnabledState] = useState(false)
   const [tonePreset, setTonePresetState] = useState<TonePresetId>(() => (localStorage.getItem('riffpath-tone-preset') as TonePresetId) || 'clean')
   const [monitoringVolume, setMonitoringVolumeState] = useState(() => Number(localStorage.getItem('riffpath-monitor-volume') ?? .35))
+  const [noiseReduction, setNoiseReductionState] = useState(() => Number(localStorage.getItem('riffpath-noise-reduction') ?? .85))
   const [inputChannelMode, setInputChannelModeState] = useState<InputChannelMode>(() => (localStorage.getItem('riffpath-input-channel') as InputChannelMode) || 'auto')
   const [inputSourceMode, setInputSourceMode] = useState<InputSourceMode>('hardware')
   const [performanceProfile, setPerformanceProfileState] = useState<AudioPerformanceProfile>(() => (localStorage.getItem('riffpath-audio-profile') as AudioPerformanceProfile) || 'low-latency')
-  const [audioBackend, setAudioBackendState] = useState<AudioBackend>(() => window.riffPath?.desktop ? ((localStorage.getItem('riffpath-audio-backend') as AudioBackend) || 'asio') : 'wasapi')
+  const [audioBackend, setAudioBackendState] = useState<AudioBackend>(() => {
+    const nativeDesktop = window.riffPath?.desktop && ['win32', 'linux'].includes(window.riffPath.platform)
+    return nativeDesktop ? ((localStorage.getItem('riffpath-audio-backend') as AudioBackend) || 'asio') : 'wasapi'
+  })
   const [asioDrivers, setAsioDrivers] = useState<string[]>([])
   const [selectedAsioDriver, setSelectedAsioDriverState] = useState(() => localStorage.getItem('riffpath-asio-driver') || 'Focusrite USB ASIO')
   const [asioError, setAsioError] = useState<string | null>(null)
@@ -84,6 +90,7 @@ export function useGuitarInput() {
   const contextRef = useRef<AudioContext | null>(null)
   const workletRef = useRef<AudioWorkletNode | null>(null)
   const toneEngineRef = useRef<ToneEngine | null>(null)
+  const toneRigRef = useRef<ToneRig | null>(readStoredToneRig())
   const channelNodeRef = useRef<AudioWorkletNode | null>(null)
   const virtualContextRef = useRef<AudioContext | null>(null)
   const virtualSourceRef = useRef<AudioBufferSourceNode | null>(null)
@@ -92,11 +99,18 @@ export function useGuitarInput() {
   const droppedRef = useRef(0)
   const requestIdRef = useRef(0)
   const tunerEnabledRef = useRef(false)
-  const toneStateRef = useRef({ enabled: false, preset: tonePreset, volume: monitoringVolume, outputDeviceId: selectedOutputDeviceId })
+  const toneStateRef = useRef({ enabled: false, preset: tonePreset, volume: monitoringVolume, noiseReduction, outputDeviceId: selectedOutputDeviceId })
   const inputChannelRef = useRef<InputChannelMode>(inputChannelMode)
   const performanceProfileRef = useRef<AudioPerformanceProfile>(performanceProfile)
   const audioBackendRef = useRef<AudioBackend>(audioBackend)
   const asioClockSyncRef = useRef(createAsioClockSync())
+  const telemetryListenersRef = useRef(new Set<InputTelemetryListener>())
+
+  const publishTelemetry = useCallback((frame: InputTelemetryFrame) => {
+    telemetryListenersRef.current.forEach((listener) => {
+      try { listener(frame) } catch { /* telemetry must never interrupt audio */ }
+    })
+  }, [])
 
   const stop = useCallback(() => {
     toneStateRef.current.enabled = false
@@ -224,6 +238,7 @@ export function useGuitarInput() {
       const toneEngine = createToneEngine(context, gate, context.destination)
       channelNode.connect(toneEngine.input)
       toneEngine.setPreset(toneStateRef.current.preset)
+      if (toneRigRef.current) toneEngine.setRig(toneRigRef.current)
       toneEngine.setVolume(toneStateRef.current.volume)
       toneEngine.setEnabled(toneStateRef.current.enabled)
 
@@ -293,6 +308,19 @@ export function useGuitarInput() {
             setChordReading(null)
           }
         }
+        publishTelemetry({
+          source: 'wasapi',
+          capturedAtPerformanceMs: capturedAt,
+          capturedAtAudioSeconds: event.data.capturedAtAudioSeconds,
+          level: event.data.frameLevel,
+          pitchMidi: detected?.midi ?? null,
+          frequencyHz: detected?.frequency ?? null,
+          cents: detected?.cents ?? null,
+          confidence: detected?.confidence ?? null,
+          onset: Boolean(detected && (previousMidi !== detected.midi || capturedAt - lastVoicedAt > 120)),
+          analysisLatencyMs: event.data.analysisLatencyMs,
+          polyphonicMidis: event.data.polyphonic?.map((pitch) => pitch.midi) ?? [],
+        })
         if (!detected) {
           if (capturedAt - lastVoicedAt > 120) {
             previousMidi = null
@@ -336,7 +364,7 @@ export function useGuitarInput() {
         }
         busyRef.current = true
         const id = ++requestIdRef.current
-        const capturedAtPerformanceMs = audioTimeToPerformanceMs(context, event.data.capturedAtAudioSeconds)
+        const capturedAtPerformanceMs = audioTimeToSchedulingPerformanceMs(context, event.data.capturedAtAudioSeconds)
         worker.postMessage({ ...event.data, id, capturedAtPerformanceMs }, [event.data.samples.buffer])
       }
 
@@ -389,16 +417,16 @@ export function useGuitarInput() {
       const denied = error instanceof DOMException && error.name === 'NotAllowedError'
       setStatus(denied ? 'denied' : 'error')
     }
-  }, [refreshDevices, stop])
+  }, [publishTelemetry, refreshDevices, stop])
 
   const startAsio = useCallback(async () => {
-    if (!window.riffPath || !asioDrivers.length) { setAsioError('Nessun driver ASIO disponibile.'); setStatus('error'); return }
+    if (!window.riffPath || !asioDrivers.length) { setAsioError('Nessun backend audio nativo disponibile.'); setStatus('error'); return }
     stop()
     setStatus('requesting')
     setAsioError(null)
     try {
       const inputChannel = inputChannelRef.current === '1' ? 1 : 2
-      const ready = await window.riffPath.startAsio({ driver: selectedAsioDriver, inputChannel, preset: toneStateRef.current.preset, volume: toneStateRef.current.volume })
+      const ready = await window.riffPath.startAsio({ driver: selectedAsioDriver, inputChannel, preset: toneStateRef.current.preset, volume: toneStateRef.current.volume, noiseReduction: toneStateRef.current.noiseReduction })
       asioClockSyncRef.current = synchronizeAsioReady(ready.hostTimeMs, performance.now())
       setInputSourceMode('hardware')
       setDiagnostics({
@@ -421,14 +449,17 @@ export function useGuitarInput() {
       })
       setStatus('listening')
     } catch (error) {
-      setAsioError(error instanceof Error ? error.message : 'Impossibile avviare ASIO.')
+      setAsioError(error instanceof Error ? error.message : 'Impossibile avviare il backend audio nativo.')
       setStatus('error')
     }
-  }, [asioDrivers.length, selectedAsioDriver, stop])
+  }, [asioDrivers.length, publishTelemetry, selectedAsioDriver, stop])
 
   useEffect(() => {
     void refreshDevices()
-    void window.riffPath?.getAsioStatus().then((result) => setAsioDrivers(result.drivers))
+    void window.riffPath?.getAsioStatus().then((result) => {
+      setAsioDrivers(result.drivers)
+      setSelectedAsioDriverState((current) => result.drivers.includes(current) ? current : (result.drivers[0] || current))
+    })
     let polyphonicStability = createPolyphonicStability()
     let articulationTracker = createArticulationTracker()
     let qualitySamples: InputQualitySample[] = []
@@ -441,8 +472,20 @@ export function useGuitarInput() {
         const analyzedAt = event.analyzedAtMs + (mapped.sync.offsetMs ?? 0)
         const onsetAt = event.onsetAtMs + (mapped.sync.offsetMs ?? 0)
         const frequency = event.pitchHz
-        if (frequency > 0 && event.confidence >= .62) {
-          const midi = frequencyToMidi(frequency)
+        const midi = frequency > 0 && event.confidence >= .62 ? frequencyToMidi(frequency) : null
+        publishTelemetry({
+          source: 'asio',
+          capturedAtPerformanceMs: capturedAt,
+          level: event.level,
+          pitchMidi: midi,
+          frequencyHz: frequency > 0 ? frequency : null,
+          cents: midi === null ? null : Math.round(1200 * Math.log2(frequency / midiToFrequency(midi))),
+          confidence: event.confidence,
+          onset: event.onset,
+          analysisLatencyMs: event.analysisLatencyMs,
+          polyphonicMidis: event.pitches.map((pitch) => pitch.midi),
+        })
+        if (midi !== null) {
           const next: PitchReading = { frequency, midi, note: midiToNote(midi), cents: Math.round(1200 * Math.log2(frequency / midiToFrequency(midi))), confidence: event.confidence, level: event.level, onset: event.onset, detectedAtMs: receivedAt, capturedAtPerformanceMs: capturedAt, analysisLatencyMs: event.analysisLatencyMs }
           setReading(next)
           if (tunerEnabledRef.current) setTunerReading(next)
@@ -482,7 +525,7 @@ export function useGuitarInput() {
       if (event.type === 'stopped' && audioBackendRef.current === 'asio') setStatus('idle')
     })
     return () => { removeAsio?.(); stop() }
-  }, [refreshDevices, stop])
+  }, [publishTelemetry, refreshDevices, stop])
 
   const selectDevice = useCallback((deviceId: string) => {
     setSelectedDeviceId(deviceId)
@@ -510,6 +553,13 @@ export function useGuitarInput() {
     if (audioBackendRef.current === 'asio') void window.riffPath?.sendAsioCommand({ command: 'preset', value: preset })
   }, [])
 
+  const setToneRig = useCallback((rig: ToneRig, mode: ToneRigMode) => {
+    toneRigRef.current = rig
+    localStorage.setItem('riffpath-tone-rig-v1', JSON.stringify({ rig, mode }))
+    toneEngineRef.current?.setRig(rig)
+    if (audioBackendRef.current === 'asio') void window.riffPath?.sendAsioCommand({ command: 'tone-rig', rig, mode })
+  }, [])
+
   const setMonitoringVolume = useCallback((volume: number) => {
     const safeVolume = Math.max(0, Math.min(.85, volume))
     toneStateRef.current.volume = safeVolume
@@ -517,6 +567,14 @@ export function useGuitarInput() {
     setMonitoringVolumeState(safeVolume)
     toneEngineRef.current?.setVolume(safeVolume)
     if (audioBackendRef.current === 'asio') void window.riffPath?.sendAsioCommand({ command: 'volume', value: safeVolume })
+  }, [])
+
+  const setNoiseReduction = useCallback((value: number) => {
+    const safeValue = Math.max(0, Math.min(1, value))
+    toneStateRef.current.noiseReduction = safeValue
+    localStorage.setItem('riffpath-noise-reduction', String(safeValue))
+    setNoiseReductionState(safeValue)
+    if (audioBackendRef.current === 'asio') void window.riffPath?.sendAsioCommand({ command: 'noise', value: safeValue })
   }, [])
 
   const selectOutputDevice = useCallback(async (deviceId: string) => {
@@ -565,6 +623,11 @@ export function useGuitarInput() {
 
   const showAsioControlPanel = useCallback(() => window.riffPath?.sendAsioCommand({ command: 'control-panel' }), [])
 
+  const subscribeTelemetry = useCallback((listener: InputTelemetryListener) => {
+    telemetryListenersRef.current.add(listener)
+    return () => { telemetryListenersRef.current.delete(listener) }
+  }, [])
+
   const testOutput = useCallback(async () => {
     const ownsContext = !contextRef.current || contextRef.current.state === 'closed'
     const context = ownsContext ? new AudioContext({ latencyHint: performanceProfileRef.current === 'low-latency' ? .005 : 'interactive' }) : contextRef.current!
@@ -598,6 +661,7 @@ export function useGuitarInput() {
     monitoringEnabled,
     tonePreset,
     monitoringVolume,
+    noiseReduction,
     inputChannelMode,
     inputSourceMode,
     audioBackend,
@@ -612,13 +676,20 @@ export function useGuitarInput() {
     setTunerEnabled,
     setMonitoringEnabled,
     setTonePreset,
+    setToneRig,
     setMonitoringVolume,
+    setNoiseReduction,
     selectOutputDevice,
     setInputChannelMode,
     setPerformanceProfile,
     setAudioBackend,
     setSelectedAsioDriver,
+    subscribeTelemetry,
     showAsioControlPanel,
     testOutput,
   }
+}
+
+function readStoredToneRig(): ToneRig | null {
+  try { const value = JSON.parse(localStorage.getItem('riffpath-tone-rig-v1') || 'null'); return value?.rig?.schema === 'riffpath-tone-rig/v1' ? value.rig : null } catch { return null }
 }

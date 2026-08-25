@@ -7,9 +7,22 @@ import type { PersonalLesson } from '../domain/personalLessons'
 import type { Lesson } from '../domain/lesson'
 import { sectionKindLabel } from '../domain/songSections'
 
-type MusicBrainzResult = { id: string; title: string; artist: string; firstReleaseDate: string | null; score: number }
+type MusicBrainzResult = {
+  id: string
+  title: string
+  artist: string
+  firstReleaseDate: string | null
+  score: number
+  identityConfidence: number
+  disambiguation: string | null
+  albumVariant: boolean
+  albumLikely: boolean
+  releaseType: string | null
+  releaseTitle: string | null
+  matchReason: string
+}
 type OpenAudioResult = { id: string; title: string; creator: string; license: string; licenseVersion: string | null; sourceUrl: string; durationMs: number | null; provider: string }
-type View = 'journey' | 'personal' | 'curated' | 'files' | 'metadata' | 'open'
+type View = 'journey' | 'personal' | 'curated' | 'files' | 'metadata' | 'open' | 'archive'
 
 export function SongLibrary({ recommendedSongId, playerLevel = 1, focus, personalLessons, onOpenPersonal, onDeletePersonal, onImportLocal, onAnalyzeFile, onClose }: {
   recommendedSongId?: string
@@ -28,6 +41,8 @@ export function SongLibrary({ recommendedSongId, playerLevel = 1, focus, persona
   const [technique, setTechnique] = useState<Technique | ''>('')
   const [metadata, setMetadata] = useState<MusicBrainzResult[]>([])
   const [openAudio, setOpenAudio] = useState<OpenAudioResult[]>([])
+  const [archiveAudio, setArchiveAudio] = useState<ArchiveAudioCandidate[]>([])
+  const [archiveJobs, setArchiveJobs] = useState<Record<string, { jobId: string; progress: number }>>({})
   const [busy, setBusy] = useState(false)
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -45,6 +60,20 @@ export function SongLibrary({ recommendedSongId, playerLevel = 1, focus, persona
     return () => { active = false }
   }, [])
 
+  useEffect(() => window.riffPath?.onArchiveDownloadProgress((update) => {
+    const itemId = Object.entries(archiveJobs).find(([, job]) => job.jobId === update.jobId)?.[0]
+    if (itemId && update.status === 'downloading') setArchiveJobs((previous) => ({ ...previous, [itemId]: { jobId: update.jobId, progress: update.progress ?? 0 } }))
+    if (update.status === 'failed' || update.status === 'cancelled') {
+      setArchiveJobs((previous) => Object.fromEntries(Object.entries(previous).filter(([, job]) => job.jobId !== update.jobId)))
+      setError(update.error || 'Download Archive interrotto.')
+    }
+    if (update.status === 'completed' && update.result) {
+      setArchiveJobs((previous) => Object.fromEntries(Object.entries(previous).filter(([, job]) => job.jobId !== update.jobId)))
+      void window.riffPath?.listStoredSongs().then(setStoredSongs)
+      void window.riffPath?.loadStoredSong(update.result.id).then((loaded) => onAnalyzeFile(new File([loaded.bytes], loaded.originalName, { type: loaded.mimeType }))).catch((cause) => setError(cause instanceof Error ? cause.message : 'Il download è completo, ma non riesco ad aprirlo.'))
+    }
+  }), [archiveJobs, onAnalyzeFile])
+
   const analyzeStored = async (stored: StoredSongFile) => {
     if (!window.riffPath) return
     setLoadingStoredId(stored.id); setError(null)
@@ -60,8 +89,13 @@ export function SongLibrary({ recommendedSongId, playerLevel = 1, focus, persona
     if (!window.riffPath) { setError('La ricerca online è disponibile nell’app Windows.'); return }
     setBusy(true); setError(null)
     try {
-      if (view === 'metadata') setMetadata(await window.riffPath.searchMusicBrainz(query))
+      if (view === 'metadata') {
+        const results = await window.riffPath.searchMusicBrainz(query)
+        setMetadata(results)
+        if (!results.length) setError('Nessuna versione album sufficientemente identificata. Prova con “artista - titolo” e controlla di non cercare live/remix.')
+      }
       if (view === 'open') setOpenAudio(await window.riffPath.searchOpenAudio(query))
+      if (view === 'archive') setArchiveAudio(await window.riffPath.searchArchive(query))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Ricerca non riuscita.')
     } finally { setBusy(false) }
@@ -76,6 +110,18 @@ export function SongLibrary({ recommendedSongId, playerLevel = 1, focus, persona
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Download non riuscito.')
     } finally { setDownloadingId(null) }
+  }
+
+  const downloadArchive = async (item: ArchiveAudioCandidate) => {
+    if (!window.riffPath || !item.files[0]) return
+    const file = item.files[0]
+    const acknowledged = !item.requiresAcknowledgement || window.confirm(`Internet Archive non dichiara i diritti per “${file.name}”. Confermi il download di questo singolo file mantenendo fonte e provenienza?`)
+    if (!acknowledged) return
+    setError(null)
+    try {
+      const { jobId } = await window.riffPath.downloadArchiveAudio({ identifier: item.identifier, fileName: file.name, acknowledgeUnknownRights: acknowledged, expectedIdentity: { artist: item.creator, title: item.title, versionKind: 'unknown', confidence: .4 } })
+      setArchiveJobs((previous) => ({ ...previous, [item.identifier]: { jobId, progress: 0 } }))
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Download Archive non avviato.') }
   }
 
   const toggleWishlist = (id: string) => {
@@ -98,14 +144,16 @@ export function SongLibrary({ recommendedSongId, playerLevel = 1, focus, persona
           <button className={view === 'files' ? 'active' : ''} onClick={() => setView('files')}>File caricati <small>{storedSongs.length}</small></button>
           <button className={view === 'metadata' ? 'active' : ''} onClick={() => setView('metadata')}>Trova brani famosi</button>
           <button className={view === 'open' ? 'active' : ''} onClick={() => setView('open')}>Audio libero</button>
+          <button className={view === 'archive' ? 'active' : ''} onClick={() => setView('archive')}>Internet Archive</button>
         </div>
         {view === 'personal' ? <div className="library-toolbar personal-library-toolbar"><div><strong>Estratti salvati sul PC</strong><span>Timing, durata e diteggiatura rimangono disponibili anche dopo il riavvio.</span></div><button className="local-file-button" onClick={() => onImportLocal()}><FileAudio /> Nuova missione</button></div> : view === 'files' ? <div className="library-toolbar personal-library-toolbar"><div><strong>Archivio permanente dei brani</strong><span>Copiato nei dati RiffPath: non dipende dalla cartella della singola Alpha.</span></div><button className="local-file-button" onClick={() => onImportLocal()}><Upload /> Carica molti file</button></div> : <div className="library-toolbar">
-          <label className="library-search"><Search /><input value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && (view === 'metadata' || view === 'open') && void searchOnline()} placeholder={view === 'open' ? 'Cerca rock, metal, guitar…' : 'Artista o titolo…'} /></label>
+          <label className="library-search"><Search /><input value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && (view === 'metadata' || view === 'open' || view === 'archive') && void searchOnline()} placeholder={view === 'open' || view === 'archive' ? 'Cerca artista e titolo…' : 'Artista o titolo…'} /></label>
           {view === 'curated' || view === 'journey' ? <><label><span>Difficoltà</span><select value={difficulty} onChange={(event) => setDifficulty(Number(event.target.value))}>{[1,2,3,4,5].map((value) => <option value={value} key={value}>fino a {value}/5</option>)}</select></label><label><span>Tecnica</span><select value={technique} onChange={(event) => setTechnique(event.target.value as Technique | '')}><option value="">Tutte</option><option value="single-notes">Note singole</option><option value="string-crossing">Cambio corda</option><option value="alternate-picking">Pennata alternata</option><option value="power-chords">Power chord</option><option value="palm-muting">Palm muting</option><option value="syncopation">Sincopi</option></select></label></> : <button className="online-search-button" onClick={searchOnline} disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Search />} Cerca online</button>}
           <button className="local-file-button" onClick={() => onImportLocal()}><FileAudio /> Carica uno o tutti</button>
         </div>}
 
         {view === 'open' && <div className="license-banner"><ShieldCheck /><p><strong>Solo fonti aperte.</strong> RiffPath esclude licenze ND, mostra attribuzione e pagina originale. Verifica sempre la licenza dichiarata prima di riutilizzare o pubblicare il risultato.</p></div>}
+        {view === 'archive' && <div className="license-banner"><Archive /><p><strong>Internet Archive con provenienza verificabile.</strong> Licenze aperte e pubblico dominio sono immediati; i diritti non dichiarati richiedono conferma per ogni file. Gli item ristretti o senza audio non vengono mostrati.</p></div>}
         {view === 'metadata' && <div className="license-banner source-guide"><Headphones /><p><strong>Trova il brano, poi importa una copia utilizzabile.</strong> Spotify e YouTube Music servono per ascoltare; Bandcamp e Qobuz possono offrire file acquistabili. I download offline protetti delle app di streaming non sono file importabili in RiffPath.</p></div>}
         {error && <div className="library-error" role="alert">{error}</div>}
 
@@ -135,11 +183,13 @@ export function SongLibrary({ recommendedSongId, playerLevel = 1, focus, persona
           {view === 'files' && storedSongs.map((stored) => <article className="stored-song-row" key={stored.id}><span className="source-symbol"><Archive /></span><div><small>{stored.catalogId ? 'ASSOCIATO AL CATALOGO' : 'DA ASSOCIARE'} · {formatBytes(stored.sizeBytes)}</small><h3>{stored.title ?? stored.originalName}</h3><p>{stored.artist ? `${stored.artist} · ${stored.originalName}` : stored.originalName}</p></div><span className={stored.catalogId ? 'stored-match matched' : 'stored-match'}>{stored.catalogId ? <><CheckCircle2 /> Riconosciuto</> : 'Nome non riconosciuto'}</span><button onClick={() => void analyzeStored(stored)} disabled={loadingStoredId === stored.id}>{loadingStoredId === stored.id ? <LoaderCircle className="spin" /> : <Play />} Analizza</button></article>)}
           {view === 'files' && storedSongs.length === 0 && <LibraryEmpty icon={<Archive />} title="Nessun file caricato" copy="Puoi selezionare l’intera cartella musicale in una sola volta. RiffPath copierà e assocerà automaticamente i nomi riconosciuti." />}
 
-          {view === 'metadata' && metadata.map((song) => <article className="online-song-row metadata-song-row" key={song.id}><span className="source-symbol"><BookAudio /></span><div><small>METADATA MUSICBRAINZ · {song.firstReleaseDate?.slice(0,4) ?? 'DATA N/D'}</small><h3>{song.title}</h3><p>{song.artist}</p></div><div className="commercial-source-actions">{buildSongSourceLinks(song.title, song.artist).map((source) => <button className={source.purpose === 'buy-file' ? 'store-source' : source.purpose === 'tab-reference' ? 'tab-source' : ''} onClick={() => window.riffPath?.openSourceUrl(source.url)} title={source.purpose === 'buy-file' ? 'Cerca una copia digitale acquistabile' : source.purpose === 'tab-reference' ? 'Cerca una tablatura di riferimento da confrontare' : 'Ascolta sul servizio ufficiale'} key={source.id}>{source.purpose === 'buy-file' ? <ShoppingBag /> : source.purpose === 'tab-reference' ? <FileSearch /> : <Headphones />}{source.label}</button>)}</div><button className="associate-file" onClick={() => onImportLocal()}>Associa file locale <ChevronRight /></button></article>)}
+          {view === 'metadata' && metadata.map((song) => <article className="online-song-row metadata-song-row" key={song.id}><span className="source-symbol"><BookAudio /></span><div><small>ALBUM MUSICBRAINZ · {song.firstReleaseDate?.slice(0,4) ?? 'DATA N/D'} · IDENTITÀ {Math.round(song.identityConfidence * 100)}%</small><h3>{song.title}</h3><p>{song.artist}{song.releaseTitle ? ` · ${song.releaseTitle}` : ''}{song.disambiguation ? ` · ${song.disambiguation}` : ''}</p><small className="metadata-match-reason">{song.matchReason}</small></div><div className="commercial-source-actions">{buildSongSourceLinks(song.title, song.artist).map((source) => <button className={source.purpose === 'buy-file' ? 'store-source' : source.purpose === 'tab-reference' ? 'tab-source' : ''} onClick={() => window.riffPath?.openSourceUrl(source.url)} title={source.purpose === 'buy-file' ? 'Cerca una copia digitale acquistabile' : source.purpose === 'tab-reference' ? 'Cerca una tablatura di riferimento da confrontare' : 'Ascolta sul servizio ufficiale'} key={source.id}>{source.purpose === 'buy-file' ? <ShoppingBag /> : source.purpose === 'tab-reference' ? <FileSearch /> : <Headphones />}{source.label}</button>)}</div><button className="associate-file" onClick={() => onImportLocal()}>Associa file locale <ChevronRight /></button></article>)}
           {view === 'metadata' && !busy && metadata.length === 0 && <LibraryEmpty icon={<BookAudio />} title="Cerca una discografia" copy="Trova il brano sulle fonti ufficiali, quindi associa il file che possiedi." />}
 
           {view === 'open' && openAudio.map((song) => <article className="online-song-row open-audio-row" key={song.id}><span className="source-symbol"><Download /></span><div><small>{song.provider} · CC {song.license} {song.licenseVersion ?? ''}</small><h3>{song.title}</h3><p>{song.creator}</p></div><button className="source-link" onClick={() => window.riffPath?.openSourceUrl(song.sourceUrl)}><ExternalLink /> Fonte</button><button onClick={() => download(song)} disabled={downloadingId === song.id}>{downloadingId === song.id ? <LoaderCircle className="spin" /> : <Download />} Scarica e analizza</button></article>)}
           {view === 'open' && !busy && openAudio.length === 0 && <LibraryEmpty icon={<ShieldCheck />} title="Cerca musica apertamente licenziata" copy="I risultati provengono da Openverse e restano attribuiti alla fonte originale." />}
+          {view === 'archive' && archiveAudio.map((item) => { const job = archiveJobs[item.identifier]; const file = item.files[0]; return <article className="online-song-row open-audio-row" key={item.identifier}><span className="source-symbol"><Archive /></span><div><small>INTERNET ARCHIVE · {item.rightsStatus === 'open-license' ? 'LICENZA APERTA' : item.rightsStatus === 'public-domain' ? 'PUBBLICO DOMINIO' : 'DIRITTI NON DICHIARATI'} · {file?.format || 'AUDIO'}</small><h3>{item.title}</h3><p>{item.creator} · uploader: {item.uploader || 'non indicato'} · {file ? formatBytes(file.sizeBytes) : 'nessun file'}</p>{job && <small>Download e verifica {Math.round(job.progress * 100)}%</small>}</div><button className="source-link" onClick={() => window.riffPath?.openSourceUrl(item.sourceUrl)}><ExternalLink /> Fonte</button>{job ? <button onClick={() => void window.riffPath?.cancelArchiveDownload(job.jobId)}><X /> Annulla</button> : <button onClick={() => void downloadArchive(item)} disabled={!file}><Download /> Scarica e analizza</button>}</article> })}
+          {view === 'archive' && !busy && archiveAudio.length === 0 && <LibraryEmpty icon={<Archive />} title="Cerca su Internet Archive" copy="RiffPath ispeziona i file reali, preferisce FLAC/WAV originali e verifica il fingerprint dopo il download." />}
         </div>
       </section>
     </div>

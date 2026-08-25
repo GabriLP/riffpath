@@ -91,7 +91,7 @@ export function ImportStudio({ state, onFile, onFiles, onInstallEngine, onSepara
           <button className="close-import" onClick={onClose} aria-label="Chiudi importazione"><X /></button>
         </header>
 
-        <div className="import-body">
+        <div className={`import-body ${state.notes.length > 0 ? 'has-transcription' : ''}`}>
           <aside className="intake-column">
             <span className="column-index">01 / SORGENTE</span>
             <div

@@ -17,6 +17,8 @@ export function matchPlayedNote({
   consumedIds,
   earlyWindowMs = 320,
   lateWindowMs = 440,
+  pitchTimingSlackMs = 90,
+  exactPitchWindowMs = 300,
 }: {
   notes: LessonNote[]
   playedMidi: number
@@ -26,6 +28,8 @@ export function matchPlayedNote({
   consumedIds: ReadonlySet<string>
   earlyWindowMs?: number
   lateWindowMs?: number
+  pitchTimingSlackMs?: number
+  exactPitchWindowMs?: number
 }): NoteMatch | null {
   const candidates = notes
     .filter((note) => !consumedIds.has(note.id) && !isChordTarget(note))
@@ -33,11 +37,11 @@ export function matchPlayedNote({
     .filter(({ deltaMs }) => deltaMs >= -earlyWindowMs && deltaMs <= lateWindowMs)
 
   if (!candidates.length) return null
-  const matchingPitch = candidates.filter(({ note }) => note.midi === playedMidi)
-  const pool = matchingPitch.length ? matchingPitch : candidates
-  const selected = pool.reduce((best, candidate) =>
-    Math.abs(candidate.deltaMs) < Math.abs(best.deltaMs) ? candidate : best,
-  )
+  const nearest = nearestInTime(candidates)
+  const matchingPitch = candidates.filter(({ note, deltaMs }) => note.midi === playedMidi
+    && Math.abs(deltaMs) <= exactPitchWindowMs
+    && Math.abs(deltaMs) <= Math.abs(nearest.deltaMs) + pitchTimingSlackMs)
+  const selected = matchingPitch.length ? nearestInTime(matchingPitch) : nearest
   return { ...selected, correctPitch: selected.note.midi === playedMidi }
 }
 
@@ -50,6 +54,8 @@ export function matchPlayedChord({
   consumedIds,
   earlyWindowMs = 340,
   lateWindowMs = 460,
+  pitchTimingSlackMs = 100,
+  exactPitchWindowMs = 320,
 }: {
   notes: LessonNote[]
   playedMidis: number[]
@@ -59,6 +65,8 @@ export function matchPlayedChord({
   consumedIds: ReadonlySet<string>
   earlyWindowMs?: number
   lateWindowMs?: number
+  pitchTimingSlackMs?: number
+  exactPitchWindowMs?: number
 }): (NoteMatch & { missingMidis: number[]; missingPitchClasses: number[] }) | null {
   const candidates = notes
     .filter((note) => !consumedIds.has(note.id) && isChordTarget(note))
@@ -71,9 +79,13 @@ export function matchPlayedChord({
     const missingPitchClasses = missing.filter((requirement) => requirement.kind === 'pitch-class').map((requirement) => requirement.value)
     return { ...candidate, missingMidis, missingPitchClasses, correctPitch: missing.length === 0 }
   })
-  const complete = evaluated.filter((candidate) => candidate.correctPitch)
-  const pool = complete.length ? complete : evaluated
-  return pool.reduce((best, candidate) =>
-    Math.abs(candidate.deltaMs) < Math.abs(best.deltaMs) ? candidate : best,
-  )
+  const nearest = nearestInTime(evaluated)
+  const complete = evaluated.filter((candidate) => candidate.correctPitch
+    && Math.abs(candidate.deltaMs) <= exactPitchWindowMs
+    && Math.abs(candidate.deltaMs) <= Math.abs(nearest.deltaMs) + pitchTimingSlackMs)
+  return complete.length ? nearestInTime(complete) : nearest
+}
+
+function nearestInTime<T extends { deltaMs: number }>(candidates: T[]) {
+  return candidates.reduce((best, candidate) => Math.abs(candidate.deltaMs) < Math.abs(best.deltaMs) ? candidate : best)
 }

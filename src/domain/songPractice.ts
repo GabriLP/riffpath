@@ -8,6 +8,7 @@ export type SongProject = {
   title: string
   sourceName: string
   sections: PersonalLesson[]
+  fullLesson: Lesson
   attemptedSections: number
   averageAccuracy: number | null
   recommendedLessonId: string
@@ -47,8 +48,43 @@ export function buildSongProjects(personalLessons: PersonalLesson[], reports: Se
     const accuracy = attempted.length ? Math.round(attempted.reduce((sum, item) => sum + latest.get(item.lesson.id)!.accuracy, 0) / attempted.length) : null
     const recommended = sections.find((item) => !latest.has(item.lesson.id)) ?? [...sections].sort((a, b) => (latest.get(a.lesson.id)?.accuracy ?? 101) - (latest.get(b.lesson.id)?.accuracy ?? 101))[0]
     const first = sections[0].lesson
-    return { id, title: projectTitle(first.title), sourceName: first.backingTrack?.sourceName ?? 'Audio locale', sections, attemptedSections: attempted.length, averageAccuracy: accuracy, recommendedLessonId: recommended.lesson.id }
+    return { id, title: projectTitle(first.title), sourceName: first.backingTrack?.sourceName ?? 'Audio locale', sections, fullLesson: buildFullSongLesson(id, sections), attemptedSections: attempted.length, averageAccuracy: accuracy, recommendedLessonId: recommended.lesson.id }
   }).sort((a, b) => Math.max(...b.sections.map((item) => item.savedAt)) - Math.max(...a.sections.map((item) => item.savedAt)))
+}
+
+export function buildFullSongLesson(projectId: string, sections: PersonalLesson[]): Lesson {
+  const ordered = [...sections].sort((left, right) => (left.lesson.sourceSection?.startSeconds ?? 0) - (right.lesson.sourceSection?.startSeconds ?? 0))
+  const first = ordered[0]?.lesson
+  if (!first) throw new Error('Un progetto senza sezioni non può diventare un brano completo.')
+  const bpm = first.bpm
+  // A full-song lesson always starts at the beginning of the source audio.
+  // Sections may have been created from an intro/riff that starts later; using
+  // the first section as the transport origin silently skipped that lead-in.
+  const startSeconds = 0
+  const endSeconds = Math.max(
+    first.backingTrack?.durationSeconds ?? 0,
+    ...ordered.map((item) => item.lesson.sourceSection?.endSeconds ?? item.lesson.backingTrack?.endTimeSeconds ?? startSeconds),
+  )
+  const notes = ordered.flatMap((item, sectionIndex) => {
+    const sectionStart = item.lesson.sourceSection?.startSeconds ?? item.lesson.backingTrack?.startTimeSeconds ?? startSeconds
+    const offsetBeats = (sectionStart - startSeconds) * bpm / 60
+    return item.lesson.notes.map((note) => ({
+      ...note,
+      id: `full-${sectionIndex}-${note.id}`,
+      sourceNoteId: note.sourceNoteId ?? note.id,
+      beat: note.beat + offsetBeats,
+    }))
+  }).sort((left, right) => left.beat - right.beat)
+  return {
+    ...first,
+    id: `${projectId}-full-song`,
+    title: projectTitle(first.title),
+    subtitle: `Brano completo Â· ${ordered.length} sezioni sincronizzate`,
+    focus: 'Suona l’intero brano senza blocchi didattici: usa il loop solo quando vuoi isolare un passaggio.',
+    notes,
+    sourceSection: undefined,
+    backingTrack: first.backingTrack ? { ...first.backingTrack, startTimeSeconds: startSeconds, endTimeSeconds: endSeconds } : undefined,
+  }
 }
 
 export function nextSongSection(projects: SongProject[], lessonId: string) {

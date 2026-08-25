@@ -1,10 +1,12 @@
 import { ArrowRight, CheckCircle2, Clock3, RotateCcw, Sparkles, Target, TrendingUp, X } from 'lucide-react'
 import type { SessionReportData } from '../domain/sessionAnalytics'
+import type { MasteryChecks } from '../domain/curriculum'
 
-export function SessionReport({ report, hasNext, nextLabel = 'Prossima missione', onRetry, onNext, onClose }: {
+export function SessionReport({ report, hasNext, nextLabel = 'Prossima missione', mastery, onRetry, onNext, onClose }: {
   report: SessionReportData
   hasNext: boolean
   nextLabel?: string
+  mastery?: { checks: MasteryChecks; targetAccuracy: number; targetTimingMs: number; articulationLabel?: string; articulationTarget?: number }
   onRetry: () => void
   onNext: () => void
   onClose: () => void
@@ -15,7 +17,9 @@ export function SessionReport({ report, hasNext, nextLabel = 'Prossima missione'
       <section className="report-studio">
         <button className="feature-close" onClick={onClose} aria-label="Chiudi report"><X /></button>
         <div className="report-grade"><span>{report.adaptationKind === 'weak-spot' ? 'MICRO-RIFF COMPLETATO' : 'SESSIONE COMPLETA'}</span><strong>{report.accuracy}</strong><i>%</i></div>
-        <div className="report-copy"><span className="eyebrow">VERDETTO · {recommendation}</span><h2 id="report-title">{report.headline}</h2><p>{report.lessonTitle} · il motore adatta automaticamente il prossimo tentativo ai risultati ottenuti.</p></div>
+        <div className="report-copy"><span className="eyebrow">VERDETTO · {recommendation}</span><h2 id="report-title">{report.headline}</h2><p>{report.adaptationKind === 'weak-spot'
+          ? 'Questo micro-riff ripara il punto debole. Per sbloccare la lezione successiva devi completare di nuovo la missione intera.'
+          : `${report.lessonTitle} · il motore adatta automaticamente il prossimo tentativo ai risultati ottenuti.`}</p></div>
         <div className="report-grid">
           <ReportMetric icon={<Target />} value={`${report.accuracy}%`} label="note centrate" />
           <ReportMetric icon={<Clock3 />} value={`${report.timingAverageMs} ms`} label="errore medio" />
@@ -26,6 +30,7 @@ export function SessionReport({ report, hasNext, nextLabel = 'Prossima missione'
           <div><span className="eyebrow">ARTICOLAZIONE · {report.articulationLabel}</span><strong>{report.articulationAccuracy ?? 0}%</strong><small>{report.articulationMeasured} attacchi misurati</small></div>
           <dl><div><dt>durata media</dt><dd>{report.durationAverageMs ?? 0} ms</dd></div><div><dt>decadimento</dt><dd>{report.decayAverageDb ?? 0} dB</dd></div><div><dt>variazione attacco</dt><dd>{report.attackVariationPercent ?? 0}%</dd></div></dl>
         </div>}
+        {mastery && <MasteryPanel mastery={mastery} />}
         {report.teacherAssessment && <TeacherPanel assessment={report.teacherAssessment} />}
         <div className="timing-breakdown">
           <div><span>ANTICIPO</span><strong>{report.early}</strong></div><i />
@@ -37,12 +42,26 @@ export function SessionReport({ report, hasNext, nextLabel = 'Prossima missione'
         </div>
         <div className="report-actions">
           <button className="secondary-action" onClick={onRetry}><RotateCcw /> Ripeti a {report.teacherAssessment?.prescription.speed ?? report.recommendedSpeed}%</button>
-          {hasNext && report.recommendation === 'advance' && <button className="primary-action" onClick={onNext}>{nextLabel} <ArrowRight /></button>}
+          {hasNext && <button className="primary-action" onClick={onNext}>{nextLabel} <ArrowRight /></button>}
           {!hasNext && <button className="primary-action" onClick={onClose}>Torna alla sessione <ArrowRight /></button>}
         </div>
       </section>
     </div>
   )
+}
+
+function MasteryPanel({ mastery }: { mastery: NonNullable<Parameters<typeof SessionReport>[0]['mastery']> }) {
+  const rows = [
+    { label: `Precisione · obiettivo ${mastery.targetAccuracy}%`, passed: mastery.checks.accuracy },
+    { label: `Timing medio · obiettivo ≤ ${mastery.targetTimingMs} ms`, passed: mastery.checks.timing },
+    ...(mastery.articulationLabel && mastery.articulationTarget !== undefined
+      ? [{ label: `${mastery.articulationLabel} · obiettivo ${mastery.articulationTarget}%`, passed: mastery.checks.articulation }]
+      : []),
+  ]
+  return <section className={`mastery-panel ${mastery.checks.mastered ? 'is-complete' : ''}`} aria-label="Criteri di sblocco">
+    <div><span className="eyebrow">CRITERI DI MISSIONE</span><strong>{mastery.checks.mastered ? 'Missione superata' : 'Puoi continuare, ma questa missione resta da consolidare'}</strong></div>
+    <ul>{rows.map((row) => <li key={row.label} className={row.passed ? 'passed' : 'pending'}><i>{row.passed ? '✓' : '·'}</i><span>{row.label}</span><b>{row.passed ? 'OK' : 'DA RIPETERE'}</b></li>)}</ul>
+  </section>
 }
 
 function TeacherPanel({ assessment }: { assessment: NonNullable<SessionReportData['teacherAssessment']> }) {

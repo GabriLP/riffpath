@@ -23,6 +23,17 @@ describe('note event matcher', () => {
   it('returns null outside the scoring window', () => {
     expect(matchPlayedNote({ notes, playedMidi: 40, beat: 8, bpm: 120, speed: 1, consumedIds: new Set() })).toBeNull()
   })
+
+  it('attributes a wrong note to the nearest target instead of a distant equal pitch', () => {
+    const sequence: LessonNote[] = [
+      { id: 'e1', name: 'E2', midi: 40, string: 6, fret: 0, beat: 0, duration: .5 },
+      { id: 'g', name: 'G2', midi: 43, string: 6, fret: 3, beat: .5, duration: .5 },
+      { id: 'e2', name: 'E2', midi: 40, string: 6, fret: 0, beat: 1, duration: .5 },
+    ]
+    const result = matchPlayedNote({ notes: sequence, playedMidi: 40, beat: .52, bpm: 120, speed: 1, consumedIds: new Set() })
+    expect(result).toMatchObject({ note: { id: 'g' }, correctPitch: false })
+    expect(result?.deltaMs).toBeCloseTo(10)
+  })
 })
 
 describe('chord event matcher', () => {

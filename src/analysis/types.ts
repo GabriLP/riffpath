@@ -23,7 +23,7 @@ export type TranscribedNote = {
   technique?: import('../domain/guitarTechnique').GuitarTechnique
 }
 
-export type TranscriptionReviewReason = 'weak' | 'short' | 'unstable-bend' | 'unplayable'
+export type TranscriptionReviewReason = 'weak' | 'short' | 'unstable-bend' | 'low-model-confidence' | 'crowded-onset' | 'unplayable'
 
 export type AnalysisPhase =
   | 'idle'
@@ -45,6 +45,7 @@ export type SongAnalysisState = {
   phase: AnalysisPhase
   progress: number
   metadata: SongMetadata | null
+  identity: SongIdentity | null
   previewUrl: string | null
   notes: TranscribedNote[]
   source: 'mix' | 'guitar'

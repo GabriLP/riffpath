@@ -3,6 +3,8 @@ dist/
 release/
 outputs/
 work/
+tools/transcription-core/target/
+tools/linux-audio-host/target/
 .playwright-cli/
 release-alpha37/
 *.log

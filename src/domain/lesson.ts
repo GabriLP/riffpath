@@ -65,6 +65,8 @@ export type Lesson = {
     kind: 'original' | 'no-guitar'
     startTimeSeconds: number
     endTimeSeconds: number
+    /** Full decoded source duration, when known at import time. */
+    durationSeconds?: number
   }
 }
 
@@ -92,8 +94,25 @@ export const starterLesson: Lesson = {
   ],
 }
 
-export const totalBeats = (lesson: Lesson) =>
-  Math.max(...lesson.notes.map((note) => note.beat + note.duration))
+/**
+ * The transport must follow the audio window, not only the last detected note.
+ *
+ * A transcription can legitimately finish a few beats before the end of a
+ * section (rests, held chords and noisy tails are common).  Previously that
+ * made the clock complete early, so a “full song” stopped before its backing
+ * track and a section could appear impossible to start again.  The backing
+ * window is expressed in seconds and shares the lesson BPM, therefore it is
+ * the authoritative lower bound for transport duration.
+ */
+export const totalBeats = (lesson: Lesson) => {
+  const noteBeats = lesson.notes.length
+    ? Math.max(...lesson.notes.map((note) => note.beat + note.duration))
+    : 0
+  const backingBeats = lesson.backingTrack
+    ? Math.max(0, lesson.backingTrack.endTimeSeconds - lesson.backingTrack.startTimeSeconds) * Math.max(1, lesson.bpm) / 60
+    : 0
+  return Math.max(.25, noteBeats, backingBeats)
+}
 
 export function lessonFromTranscription({
   title,

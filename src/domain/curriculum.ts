@@ -3,7 +3,7 @@ import type { ArticulationTarget } from './articulation'
 
 export type CurriculumUnit = {
   id: string
-  chapter: 1 | 2 | 3
+  chapter: 1 | 2 | 3 | 4 | 5
   order: number
   title: string
   concept: string
@@ -20,6 +20,8 @@ export const curriculumChapters = [
   { id: 1 as const, label: 'CAPITOLO 01', title: 'Costruisci il gesto. Poi costruisci il suono.', description: 'Ogni missione introduce una sola difficoltà. Supera la soglia per aprire la successiva.' },
   { id: 2 as const, label: 'CAPITOLO 02', title: 'Dai gesti alle progressioni.', description: 'Le fondamenta diventano musica: nuovi accordi, bassi su corde diverse e cambi preparati in anticipo.' },
   { id: 3 as const, label: 'CAPITOLO 03', title: 'Trasforma il tempo in un riff.', description: 'Accenti e controtempi portano le forme già conosciute nel linguaggio del rock.' },
+  { id: 4 as const, label: 'CAPITOLO 04', title: 'Fai parlare una nota.', description: 'Slide, legati e pentatonica trasformano la precisione di base in fraseggio musicale.' },
+  { id: 5 as const, label: 'CAPITOLO 05', title: 'Controlla il suono. Costruisci un riff.', description: 'Intonazione, vibrato, silenzi e tecniche miste preparano a studiare sezioni complete.' },
 ]
 
 const notes = (prefix: string, pattern: Array<[number, number, number, number]>): LessonNote[] =>
@@ -32,6 +34,20 @@ const notes = (prefix: string, pattern: Array<[number, number, number, number]>)
     beat,
     duration: 1,
   }))
+
+const techniqueNotes = (
+  prefix: string,
+  pattern: Array<[midi: number, string: number, fret: number, beat: number, technique?: LessonNote['technique'], duration?: number]>,
+): LessonNote[] => pattern.map(([midi, string, fret, beat, technique, duration = 1], index) => ({
+  id: `${prefix}-${index}`,
+  name: midiName(midi),
+  midi,
+  string,
+  fret,
+  beat,
+  duration,
+  technique,
+}))
 
 const powerChordNotes = (prefix: string, pattern: Array<[number, number, number, number]>, duration = 1): LessonNote[] =>
   notes(prefix, pattern).map((note) => ({
@@ -220,6 +236,87 @@ export const curriculum: CurriculumUnit[] = [
       [40, 6, 0, 6], [40, 6, 0, 6.5], [43, 6, 3, 7.5],
     ], .5)),
   },
+  {
+    id: 'slide-control', chapter: 4, order: 13, title: 'Binari sul manico', concept: 'Slide intonato',
+    skill: 'Mantieni pressione e volume durante lo spostamento', estimatedMinutes: 14, targetAccuracy: 80, targetTimingMs: 155,
+    coachTip: 'Plettra la prima nota soltanto: il dito resta a contatto e si ferma esattamente sul tasto di arrivo.',
+    lesson: makeLesson('slide-control', 'Binari sul manico', 'Slide brevi sulla sesta corda, con arrivo sul battito', 68, techniqueNotes('sl', [
+      [40, 6, 0, 0], [43, 6, 3, 1, 'slide'], [45, 6, 5, 2, 'slide'], [43, 6, 3, 3, 'slide'],
+      [40, 6, 0, 4, 'slide'], [43, 6, 3, 5, 'slide'], [45, 6, 5, 6, 'slide'], [40, 6, 0, 7, 'slide'],
+    ])),
+  },
+  {
+    id: 'hammer-on-control', chapter: 4, order: 14, title: 'La seconda nota', concept: 'Hammer-on',
+    skill: 'Produci una nota chiara senza una seconda pennata', estimatedMinutes: 14, targetAccuracy: 81, targetTimingMs: 150,
+    coachTip: 'Il dito cade vicino al fret con un gesto rapido; non serve stringere piÃ¹ forte dopo lâ€™attacco.',
+    lesson: makeLesson('hammer-on-control', 'La seconda nota', 'Coppie plettrataâ€“hammer-on sulle corde basse', 66, techniqueNotes('ho', [
+      [40, 6, 0, 0], [42, 6, 2, 1, 'hammer-on'], [43, 6, 3, 2], [45, 6, 5, 3, 'hammer-on'],
+      [45, 5, 0, 4], [47, 5, 2, 5, 'hammer-on'], [48, 5, 3, 6], [50, 5, 5, 7, 'hammer-on'],
+    ])),
+  },
+  {
+    id: 'pull-off-control', chapter: 4, order: 15, title: 'Ritorno elastico', concept: 'Pull-off',
+    skill: 'Mantieni viva la corda mentre liberi il dito', estimatedMinutes: 15, targetAccuracy: 81, targetTimingMs: 150,
+    coachTip: 'Prepara entrambe le note e sfila il dito verso il pavimento: sollevarlo soltanto produce poco volume.',
+    lesson: makeLesson('pull-off-control', 'Ritorno elastico', 'Coppie plettrataâ€“pull-off su due corde', 66, techniqueNotes('po', [
+      [43, 6, 3, 0], [40, 6, 0, 1, 'pull-off'], [45, 6, 5, 2], [43, 6, 3, 3, 'pull-off'],
+      [48, 5, 3, 4], [45, 5, 0, 5, 'pull-off'], [50, 5, 5, 6], [47, 5, 2, 7, 'pull-off'],
+    ])),
+  },
+  {
+    id: 'minor-pentatonic-box', chapter: 4, order: 16, title: 'La mappa del rock', concept: 'Pentatonica minore di Mi',
+    skill: 'Attraversa sei corde mantenendo posizione e diteggiatura', estimatedMinutes: 18, targetAccuracy: 83, targetTimingMs: 145,
+    coachTip: 'Non cercare velocitÃ : anticipa con lo sguardo la corda successiva e lascia le dita vicine ai tasti.',
+    lesson: makeLesson('minor-pentatonic-box', 'La mappa del rock', 'Prima posizione della pentatonica di Mi, salita e discesa', 72, notes('mp', [
+      [40, 6, 0, 0], [43, 6, 3, .5], [45, 5, 0, 1], [47, 5, 2, 1.5],
+      [50, 4, 0, 2], [52, 4, 2, 2.5], [55, 3, 0, 3], [57, 3, 2, 3.5],
+      [59, 2, 0, 4], [62, 2, 3, 4.5], [64, 1, 0, 5], [67, 1, 3, 5.5],
+      [64, 1, 0, 6], [62, 2, 3, 6.5], [59, 2, 0, 7], [57, 3, 2, 7.5],
+      [55, 3, 0, 8], [52, 4, 2, 8.5], [50, 4, 0, 9], [47, 5, 2, 9.5],
+      [45, 5, 0, 10], [43, 6, 3, 10.5], [40, 6, 0, 11],
+    ]).map((note) => ({ ...note, duration: .5 }))),
+  },
+  {
+    id: 'bend-target', chapter: 5, order: 17, title: 'Tira fino alla nota', concept: 'Bend di un semitono',
+    skill: 'Raggiungi unâ€™intonazione precisa, non una deformazione casuale', estimatedMinutes: 16, targetAccuracy: 80, targetTimingMs: 170,
+    coachTip: 'Ascolta prima la nota bersaglio al tasto 3, poi torna al tasto 2 e piega finchÃ© coincide.',
+    lesson: makeLesson('bend-target', 'Tira fino alla nota', 'Confronta il riferimento e raggiungilo con un bend al tasto 2', 58, techniqueNotes('bd', [
+      [58, 3, 3, 0, 'normal', 2], [57, 3, 2, 2], [58, 3, 2, 3, 'bend', 2],
+      [58, 3, 3, 6, 'normal', 2], [57, 3, 2, 8], [58, 3, 2, 9, 'bend', 2],
+    ])),
+  },
+  {
+    id: 'vibrato-control', chapter: 5, order: 18, title: 'Una nota che respira', concept: 'Vibrato controllato',
+    skill: 'Oscilla attorno al centro senza perdere intonazione', estimatedMinutes: 16, targetAccuracy: 82, targetTimingMs: 180,
+    coachTip: 'Prima stabilizza la nota; poi aggiungi oscillazioni lente e regolari usando polso e avambraccio.',
+    lesson: makeLesson('vibrato-control', 'Una nota che respira', 'Note lunghe con centro stabile e vibrato graduale', 56, techniqueNotes('vb', [
+      [57, 3, 2, 0, 'normal', 2], [57, 3, 2, 2, 'vibrato', 3],
+      [62, 2, 3, 6, 'normal', 2], [62, 2, 3, 8, 'vibrato', 3],
+    ])),
+  },
+  {
+    id: 'rests-and-muting', chapter: 5, order: 19, title: 'Il peso del silenzio', concept: 'Pause e muting',
+    skill: 'Ferma la corda nel punto previsto senza perdere la pulsazione', estimatedMinutes: 16, targetAccuracy: 84, targetTimingMs: 140,
+    coachTip: 'Il silenzio Ã¨ un evento ritmico: continua a muovere la mano anche quando la corda deve restare muta.',
+    articulationTarget: { mode: 'muted', label: 'stop controllati', targetAccuracy: 72, maxDurationMs: 310, maxSustainRatio: .4 },
+    lesson: makeLesson('rests-and-muting', 'Il peso del silenzio', 'Colpi corti, pause esplicite e ripartenze sul battito', 78, techniqueNotes('rm', [
+      [40, 6, 0, 0, 'palm-mute', .5], [40, 6, 0, .5, 'palm-mute', .5],
+      [43, 6, 3, 2, 'palm-mute', .5], [43, 6, 3, 2.5, 'palm-mute', .5],
+      [45, 6, 5, 4, 'palm-mute', .5], [40, 6, 0, 5.5, 'palm-mute', .5],
+      [43, 6, 3, 7, 'palm-mute', .5], [40, 6, 0, 7.5, 'palm-mute', .5],
+    ])),
+  },
+  {
+    id: 'mixed-technique-riff', chapter: 5, order: 20, title: 'Il tuo primo riff completo', concept: 'Tecniche combinate',
+    skill: 'Unisci legati, slide, cambi corda e pause in una frase coerente', estimatedMinutes: 20, targetAccuracy: 85, targetTimingMs: 135,
+    coachTip: 'Studia due battute alla volta; collega le frasi solo quando gli attacchi restano stabili per tre ripetizioni.',
+    lesson: makeLesson('mixed-technique-riff', 'Il tuo primo riff completo', 'Un micro-riff musicale che combina le competenze acquisite', 74, techniqueNotes('mx', [
+      [40, 6, 0, 0, 'palm-mute', .5], [43, 6, 3, .5, 'hammer-on', .5],
+      [45, 5, 0, 1], [47, 5, 2, 1.5, 'hammer-on', .5], [45, 5, 0, 2, 'pull-off'],
+      [43, 6, 3, 3], [45, 6, 5, 3.5, 'slide', .5], [40, 6, 0, 4, 'slide'],
+      [40, 6, 0, 5, 'palm-mute', .5], [43, 6, 3, 6], [45, 6, 5, 6.5, 'slide', 1.5],
+    ])),
+  },
 ]
 
 export function isUnitUnlocked(index: number, completedIds: Set<string>) {
@@ -228,15 +325,28 @@ export function isUnitUnlocked(index: number, completedIds: Set<string>) {
 
 export function nextUnit(currentId: string) {
   const index = curriculum.findIndex((unit) => unit.id === currentId)
-  return index >= 0 ? curriculum[index + 1] ?? null : curriculum[0]
+  return index >= 0 ? curriculum[index + 1] ?? null : null
 }
 
-export function hasMasteredUnit(unit: CurriculumUnit, report: { accuracy: number; timingAverageMs: number; articulationAccuracy?: number | null }) {
-  const articulationReady = !unit.articulationTarget
+export type MasteryChecks = {
+  accuracy: boolean
+  timing: boolean
+  articulation: boolean
+  mastered: boolean
+}
+
+export function masteryChecks(unit: CurriculumUnit, report: { accuracy: number; timingAverageMs: number; articulationAccuracy?: number | null }): MasteryChecks {
+  const accuracy = report.accuracy >= unit.targetAccuracy
+  const timing = report.timingAverageMs <= unit.targetTimingMs
+  const articulation = !unit.articulationTarget
     || (report.articulationAccuracy !== null
       && report.articulationAccuracy !== undefined
       && report.articulationAccuracy >= unit.articulationTarget.targetAccuracy)
-  return report.accuracy >= unit.targetAccuracy && report.timingAverageMs <= unit.targetTimingMs && articulationReady
+  return { accuracy, timing, articulation, mastered: accuracy && timing && articulation }
+}
+
+export function hasMasteredUnit(unit: CurriculumUnit, report: { accuracy: number; timingAverageMs: number; articulationAccuracy?: number | null }) {
+  return masteryChecks(unit, report).mastered
 }
 
 function makeLesson(id: string, title: string, subtitle: string, bpm: number, lessonNotes: LessonNote[]): Lesson {

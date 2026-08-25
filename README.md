@@ -2,6 +2,114 @@
 
 RiffPath è un’app desktop local-first per imparare la chitarra elettrica attraverso lezioni progressive, riff didattici originali e brani caricati dall’utente.
 
+## Alpha 0.49.0
+
+- `SongIdentity` combina tag, Chromaprint locale, AcoustID/MusicBrainz opzionali e catalogo, senza auto-confermare risultati ambigui;
+- Internet Archive è una fonte audio integrata con stato dei diritti, conferma per licenze ignote, download `.part` annullabile, verifica MIME/checksum e fingerprint finale;
+- `TabDocument v1` normalizza MusicXML/Guitar Pro e il consenso pesa identità, copertura, timing, formato e indipendenza delle fonti;
+- il Repertoire Passport aggiunge 30 manifest rock/metal, micro-lezioni, speed ladder, milestone separate e coach sulle battute deboli;
+- `ToneRig v1` pilota monitoring Web Audio e ASIO con calibrazione e modalità Auto/Perform; la scansione VST3 x64 è isolata e mantiene offline i plugin non ancora verificati;
+- persistenza Electron SQLite e backup v2 in streaming convivono con import/export dei backup v1;
+- Basic Pitch gira ora anche nel sidecar Rust tramite ONNX Runtime e usa automaticamente DirectML sulla GPU Windows, con fallback CPU e fallback TensorFlow.js;
+- il modello ONNX ufficiale Spotify viene scaricato da una sorgente fissata e accettato solo se coincide con lo SHA-256 atteso;
+- l'audio ASIO in cuffia usa un expander adattivo con isteresi e rilascio morbido: attenua il fruscio tra le note senza modificare il dry usato per note e timing;
+- la ricerca affianca ai match Songsterr verificati i portali Ultimate Guitar, MuseScore e Soundslice, marcandoli chiaramente come ricerche non ancora validate;
+- aggiunti test automatici del rumore in uscita, del modello ONNX e degli adapter multi-provider.
+
+## Alpha 0.48.0
+
+- aggiunto un sidecar nativo Rust per l'inferenza globale corda/tasto, compilato e incluso automaticamente nella build Windows;
+- il decoder usa programmazione dinamica, accordatura, estensione massima, salti di posizione, accordi su corde distinte e preferenze apprese dalle correzioni;
+- il consenso Guitar Pro/MusicXML diventa evidenza pesata: il motore ricalcola l'intera frase invece di sovrascrivere note isolate;
+- il bridge Electron usa JSON tipizzato e mantiene il decoder TypeScript come fallback automatico se il motore nativo non e disponibile;
+- aggiunti self-test Rust e test del bridge applicativo.
+
+## Alpha 0.47.0
+
+- il percorso cresce da 12 a 20 missioni e aggiunge slide, hammer-on, pull-off, pentatonica minore, bend intonato, vibrato, controllo delle pause e un riff a tecniche miste;
+- ogni missione contiene sei passaggi guidati dalla spiegazione alla pratica e tre applicazioni su brani reali, graduate tra `ora`, `prossimo` e `obiettivo`;
+- i brani suggeriti aprono direttamente l'import associato alla canzone scelta, senza bloccare la modalita libera;
+- l'editor importa tablature semantiche Guitar Pro 3-8 e MusicXML; gli screenshot possono essere ricalcati localmente su una griglia controllata senza trasformare OCR incerto in verita;
+- ogni nuova missione ha note, corde, tasti, tecniche e timing verificati automaticamente dai test del curriculum.
+
+## Alpha 0.46.1
+
+- la ricerca delle tab non usa più ciecamente il nome del file: prima risolve unâ€™identità canonica dal catalogo didattico o da MusicBrainz;
+- Songsterr mostra solo artista e titolo esattamente coincidenti, rimuove arrangiamenti/cover/live e raggruppa i duplicati Album/Original;
+- se lâ€™identità resta ambigua non vengono mostrati suggerimenti parziali; è disponibile una ricerca manuale esplicita `Artista - Titolo`.
+
+## Alpha 0.46.0
+
+- timing basato sul clock audio: click e note guida vengono pianificati in anticipo, mentre lâ€™attacco conserva il timestamp originale catturato dalla Scarlett, senza jitter del frame UI o ritardo dellâ€™analisi;
+- il loopback separa la latenza dâ€™ingresso misurata da quella dellâ€™uscita realmente usata; il punteggio sottrae una sola volta il percorso audio e non applica compensazioni della reazione umana;
+- onset ASIO adattivo al rumore di fondo, associazione alla nota temporalmente più vicina e precisione basata anche su attacchi errati/extra;
+- ricerca automatica di candidati Songsterr filtrati per artista, titolo, chitarra e versioni non-live/remix; i file MusicXML autorizzati nella cartella ricordata vengono caricati e confrontati automaticamente;
+- guida temporale esplicita “prima / suona qui / dopo”, tab dellâ€™editor più grande, colonna di trascrizione prioritaria e dettagli delle fonti richiudibili.
+
+## Alpha 0.45.0
+
+- la raccolta MusicXML ora può essere automatizzata: al primo utilizzo scegli una cartella di fonti, poi RiffPath la riutilizza e cerca ricorsivamente i file pertinenti al brano;
+- i candidati vengono ordinati per corrispondenza del nome, filtrati per dimensione e passati direttamente al parser e al consenso multi-fonte;
+- resta possibile l'importazione manuale; RiffPath non effettua scraping o download da siti che non espongono un'autorizzazione chiara.
+
+## Alpha 0.44.0
+
+- il confronto MusicXML accetta piu fonti autorizzate nella stessa importazione;
+- ogni fonte viene allineata con la stessa sequenza audio e il consenso a maggioranza applica solo diteggiature sostenute da piu riferimenti;
+- conflitti senza maggioranza restano da verificare e non alimentano il modello locale: la singola tab non viene trattata come verita.
+
+## Alpha 0.43.0
+
+- MusicBrainz non viene più usato come corrispondenza cieca: la ricerca strutturata interpreta `artista - titolo`, richiede release group di tipo album, esclude compilation e scarta live, remix, demo, cover, edit e versioni simili;
+- ogni risultato mostra confidenza d'identità, release album e motivo della corrispondenza; se non esiste una versione sufficientemente pulita, RiffPath non propone un falso originale.
+
+## Alpha 0.42.0
+
+- il trasporto del brano intero comprende anche silenzi e coda del backing, parte dall'inizio dell'audio e non si blocca se il file non è decodificabile: la pratica visiva/metronomo resta disponibile con un errore esplicito;
+- l'allineamento tab usa una sequenza monotona con inserimenti/mancanze, evitando il riuso della stessa nota nei riff ripetuti e mostrando copertura, note mancanti, extra e diteggiature coincidenti;
+- la scheda di trascrizione offre ricerche esterne Songsterr, Ultimate Guitar, MuseScore e Soundslice: l'import resta volontario tramite MusicXML esportato legalmente, senza scraping o download automatici;
+- il modello corda/tasto apprende solo da eventi confermati dall'utente o da un confronto esterno con almeno il 90% di accordo, mantenendo separati i candidati non verificati.
+
+## Alpha 0.41.0
+
+- aggiunta la calibrazione hardware loopback: impulsi ASIO sull’uscita Left, ritorno sull’ingresso selezionato, mediana e jitter su otto campioni;
+- lo score usa l’offset loopback verificato quando il percorso audio coincide, altrimenti ripiega sulle latenze dichiarate dai driver;
+- la misura basata sulla reazione dell’utente resta esclusa dal punteggio.
+
+Per usarla: collega **Scarlett Line Output Left/1 → Input 2/INST** con un jack mono 6,3 mm, abbassa il volume, disattiva Direct Monitor e usa la stessa uscita Scarlett come riferimento durante gli esercizi.
+
+## Alpha 0.40.0
+
+- il timing degli esercizi separa il delta raw catturato dalla Scarlett dalle latenze hardware d’ingresso/uscita;
+- lo score corregge solo il percorso audio misurato e non applica più la reazione umana della calibrazione guidata;
+- ogni tentativo conserva delta raw e offset hardware per la validazione successiva.
+
+## Alpha 0.39.0
+
+- la missione ora mostra separatamente precisione, timing e articolazione mancanti: il report spiega esattamente perché non è ancora “mastered”;
+- il micro-riff porta sempre alla missione completa e le soglie guidano la progressione senza bloccare la modalità libera;
+- il Percorso permette di provare comunque una missione successiva, mantenendo visibile lo stato non ancora consolidato;
+- nei progetti importati è disponibile il selettore **Brano completo** oltre alle sezioni didattiche, con una timeline unica sincronizzata all’audio originale;
+- controlli e coach sono raccolti in un pannello richiudibile per lasciare la lettura realtime in primo piano.
+
+## Alpha 0.38.2
+
+- separata nell’interfaccia la latenza dell’uscita audio dall’offset timing facoltativo, evitando di chiamare “compensazione” una misura che non modifica l’input;
+- esplicitato che pitch e timing vengono valutati sull’ingresso dry della Scarlett e che l’offset resta a zero per una misura grezza.
+
+## Alpha 0.38.1
+
+- corretto il drift cumulativo della tablatura live: note, linea gialla e posizione di riproduzione usano ora la stessa scala in pixel anche dopo un ridimensionamento della finestra;
+- chiarito nel report che il micro-riff è una correzione mirata e che lo sblocco della missione seguente richiede il completamento della missione intera.
+
+## Alpha 0.38
+
+- telemetria locale di validazione versionata: frame detector ASIO/WASAPI, onset, pitch, confidenza, timing, latenza, finestre scartate e tentativi della sessione;
+- archivio IndexedDB dedicato con fallback locale, esportazione JSON/CSV e privacy esplicita: nessun campione audio viene salvato;
+- benchmark uno-a-uno per fixture annotate, con precisione, recall, F1, falsi positivi, eventi mancati, errore di timing e latenza media;
+- documentazione operativa in `docs/validation-telemetry.md` per raccogliere sessioni reali e trasformarle in fixture “golden”.
+- build Windows aggiornata con la telemetria inclusa e versioni Alpha precedenti conservate nella cartella `release/`.
+
 ## Alpha 0.36
 
 - analisi ASIO separata dal callback realtime: il monitoring resta sul buffer Focusrite da 192 campioni mentre pitch e accordi usano ring buffer dry da 4096/8192 campioni;
@@ -286,7 +394,7 @@ RiffPath è un’app desktop local-first per imparare la chitarra elettrica attr
 - lezione guidata completa sui power chord: teoria, illustrazione vettoriale, animazione controllabile, preparazione, esercizio e riff;
 - supporto a `prefers-reduced-motion`, controlli da tastiera e layout responsive;
 - ricerca dei metadati tramite MusicBrainz e collegamenti alle fonti ufficiali per ascoltare o acquistare il file;
-- download diretto limitato ad audio con licenza aperta trovato tramite Openverse.
+- download diretto da Openverse e Internet Archive con licenza/provenienza visibili e conferma obbligatoria per i diritti non dichiarati.
 
 ## Funzioni già disponibili
 
@@ -331,7 +439,7 @@ npm run build
 
 ## Musica online e diritti
 
-RiffPath non estrae file dalle cache protette dei servizi streaming. Spotify e YouTube Music vengono usati come destinazioni d’ascolto; Bandcamp e Qobuz come possibili negozi di file; MusicBrainz fornisce metadati. Il file acquistato o già posseduto viene poi associato localmente al brano. Openverse resta la sola fonte integrata per download diretti e mostra sempre licenza e attribuzione prima dell’uso.
+RiffPath non estrae file dalle cache protette dei servizi streaming. Spotify e YouTube Music vengono usati come destinazioni d’ascolto; Bandcamp e Qobuz come possibili negozi di file; MusicBrainz fornisce metadati. Il file acquistato o già posseduto viene poi associato localmente al brano. Openverse e Internet Archive sono le fonti integrate per download diretti: Archive mostra uploader, provenienza e stato dei diritti, richiede una conferma per ogni file privo di dichiarazione e non associa automaticamente un download il cui fingerprint non coincide con il brano richiesto.
 
 ## Limitazioni note
 
@@ -340,3 +448,4 @@ RiffPath non estrae file dalle cache protette dei servizi streaming. Spotify e Y
 - Lo stem `guitar` di Demucs è sperimentale e può contenere bleed o artefatti nei mix densi.
 - Il primo avvio del modello richiede connessione; le elaborazioni successive sono locali.
 - Diteggiatura e trascrizione sono bozze assistite: l’editor permette già correzioni, ma ritmo, durata e sezioni richiedono ulteriori strumenti.
+- La beta VST3 esegue una scansione isolata dei metadata, ma non carica ancora plugin di terze parti nel sidecar: finché non esiste un probe nativo di bus, latenza e stabilità, i candidati restano offline e il monitoring usa l’equivalente `ToneRig` integrato.

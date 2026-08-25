@@ -1,6 +1,6 @@
 {
   "name": "riffpath",
-  "version": "0.37.0",
+  "version": "0.49.0",
   "private": true,
   "type": "module",
   "description": "Local-first guitar learning desktop app",
@@ -10,6 +10,8 @@
     "prepare:demo": "node scripts/generate-demo-audio.mjs",
     "prepare:assets": "npm run prepare:model && npm run prepare:demo",
     "build:asio": "node scripts/build-asio.mjs",
+    "build:linux-audio": "node scripts/build-linux-audio.mjs",
+    "build:transcription": "node scripts/build-transcription-core.mjs",
     "predev": "npm run prepare:assets",
     "dev": "vite --host 127.0.0.1",
     "dev:desktop": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && electron .\"",
@@ -18,11 +20,15 @@
     "test": "vitest run",
     "preview": "vite preview",
     "desktop": "electron .",
-    "package:win": "npm run build:asio && npm run build && node scripts/package-win.mjs"
+    "package:win": "npm run build:asio && npm run build:transcription && npm run build && node scripts/package-win.mjs",
+    "package:linux": "npm run build:linux-audio && npm run build:transcription && npm run build && node scripts/package-linux.mjs",
+    "package:linux:pacman": "npm run build:linux-audio && npm run build:transcription && npm run build && node scripts/package-linux.mjs pacman"
   },
   "dependencies": {
+    "@coderline/alphatab": "^1.8.4",
     "@spotify/basic-pitch": "^1.0.1",
     "lucide-react": "latest",
+    "music-metadata": "^11.15.0",
     "react": "latest",
     "react-dom": "latest"
   },
@@ -50,8 +56,26 @@
       "package.json"
     ],
     "extraResources": [
-      { "from": "tools/asio-host/bin/win-x64/RiffPath.AsioHost.exe", "to": "asio/RiffPath.AsioHost.exe" },
-      { "from": "tools/asio-host/THIRD_PARTY_NOTICES.md", "to": "asio/THIRD_PARTY_NOTICES.md" }
+      {
+        "from": "tools/asio-host/bin/win-x64/RiffPath.AsioHost.exe",
+        "to": "asio/RiffPath.AsioHost.exe"
+      },
+      {
+        "from": "tools/asio-host/THIRD_PARTY_NOTICES.md",
+        "to": "asio/THIRD_PARTY_NOTICES.md"
+      },
+      {
+        "from": "tools/transcription-core/bin/win-x64",
+        "to": "transcription"
+      },
+      {
+        "from": "tools/chromaprint/bin/win-x64/fpcalc.exe",
+        "to": "chromaprint/fpcalc.exe"
+      },
+      {
+        "from": "tools/chromaprint/THIRD_PARTY_NOTICES.md",
+        "to": "chromaprint/THIRD_PARTY_NOTICES.md"
+      }
     ],
     "win": {
       "target": "portable"

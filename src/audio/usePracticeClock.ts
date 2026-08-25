@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { audioTimeToPerformanceMs, performanceMsToBeat } from './audioTimeline'
+import { audioTimeToPerformanceMs, audioTimeToSchedulingPerformanceMs, performanceMsToBeat } from './audioTimeline'
 import { beatFromElapsed, type ClockPhase } from './practiceClock'
 import { midiToFrequency } from './pitch'
 import { backingPlaybackWindow, countInDelaySeconds } from './backingTimeline'
@@ -73,7 +73,7 @@ export function usePracticeClock({
   const reactTimeRef = useRef(0)
   const fpsRef = useRef({ startedAt: performance.now(), frames: 0, value: 0 })
   const lastClickRef = useRef(Number.NEGATIVE_INFINITY)
-  const lastReferenceRef = useRef<string | null>(null)
+  const scheduledReferencesRef = useRef(new Set<string>())
   const backingSourceRef = useRef<AudioBufferSourceNode | null>(null)
   const backingGainRef = useRef<GainNode | null>(null)
   const decodedBackingRef = useRef<{ bytes: ArrayBuffer; buffer: AudioBuffer } | null>(null)
@@ -185,34 +185,36 @@ export function usePracticeClock({
     }
   }, [])
 
-  const click = useCallback((accent: boolean) => {
+  const click = useCallback((accent: boolean, atTime?: number) => {
     const context = contextRef.current
     if (!context || !configRef.current.metronome) return
+    const startTime = Math.max(context.currentTime, atTime ?? context.currentTime)
     const oscillator = context.createOscillator()
     const gain = context.createGain()
     oscillator.frequency.value = accent ? 1_240 : 880
-    gain.gain.setValueAtTime(0.0001, context.currentTime)
-    gain.gain.exponentialRampToValueAtTime(accent ? 0.14 : 0.08, context.currentTime + 0.003)
-    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.045)
+    gain.gain.setValueAtTime(0.0001, startTime)
+    gain.gain.exponentialRampToValueAtTime(accent ? 0.14 : 0.08, startTime + 0.003)
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.045)
     oscillator.connect(gain).connect(context.destination)
-    oscillator.start()
-    oscillator.stop(context.currentTime + 0.05)
+    oscillator.start(startTime)
+    oscillator.stop(startTime + 0.05)
   }, [])
 
-  const referenceTone = useCallback((midi: number, beats: number) => {
+  const referenceTone = useCallback((midi: number, beats: number, atTime?: number) => {
     const context = contextRef.current
     if (!context) return
+    const startTime = Math.max(context.currentTime, atTime ?? context.currentTime)
     const oscillator = context.createOscillator()
     const gain = context.createGain()
     oscillator.type = 'triangle'
     oscillator.frequency.value = midiToFrequency(midi)
     const duration = Math.min(0.65, Math.max(0.12, beats * 60 / (configRef.current.bpm * configRef.current.speed)))
-    gain.gain.setValueAtTime(0.0001, context.currentTime)
-    gain.gain.exponentialRampToValueAtTime(0.11, context.currentTime + 0.008)
-    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + duration)
+    gain.gain.setValueAtTime(0.0001, startTime)
+    gain.gain.exponentialRampToValueAtTime(0.11, startTime + 0.008)
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration)
     oscillator.connect(gain).connect(context.destination)
-    oscillator.start()
-    oscillator.stop(context.currentTime + duration + 0.01)
+    oscillator.start(startTime)
+    oscillator.stop(startTime + duration + 0.01)
   }, [])
 
   const animate = useCallback((timestamp: number) => {
@@ -241,10 +243,10 @@ export function usePracticeClock({
       beat = config.loop.start + overflow
       anchorBeatRef.current = beat
       anchorTimeRef.current = context.currentTime
-      anchorPerformanceRef.current = audioTimeToPerformanceMs(context, context.currentTime)
+      anchorPerformanceRef.current = audioTimeToSchedulingPerformanceMs(context, context.currentTime)
       clockBaselineRef.current = null
       lastClickRef.current = Math.floor(beat) - 1
-      lastReferenceRef.current = null
+      scheduledReferencesRef.current.clear()
       if (!config.backingEnabled || !config.backingTrack || !backingSourceRef.current) scheduleBacking(context, decodedBackingRef.current?.buffer ?? null, beat, context.currentTime)
     } else if (phase === 'playing' && beat >= config.durationBeats) {
       beat = config.durationBeats
@@ -252,17 +254,24 @@ export function usePracticeClock({
       stopBacking()
     }
 
-    const integerBeat = Math.floor(beat)
-    if (integerBeat !== lastClickRef.current && beat >= -config.countInBeats) {
-      lastClickRef.current = integerBeat
-      click(integerBeat % 4 === 0)
+    // Schedule audio ahead on the AudioContext clock. requestAnimationFrame is
+    // only responsible for the visual state and can jitter by a full frame.
+    const secondsPerBeat = 60 / Math.max(1, config.bpm) / Math.max(.01, config.speed)
+    const lookAheadSeconds = .1
+    const lookAheadBeat = beat + lookAheadSeconds / secondsPerBeat
+    const lastDueInteger = Math.floor(lookAheadBeat)
+    while (lastClickRef.current < lastDueInteger) {
+      const dueBeat = lastClickRef.current + 1
+      lastClickRef.current = dueBeat
+      if (dueBeat < -config.countInBeats || dueBeat > config.durationBeats) continue
+      click(dueBeat % 4 === 0, context.currentTime + Math.max(0, dueBeat - beat) * secondsPerBeat)
     }
     if (config.referenceEnabled && phase === 'playing') {
-      const due = config.referenceNotes.find((note) => beat >= note.beat && beat < note.beat + 0.12 && note.id !== lastReferenceRef.current)
-      if (due) {
-        lastReferenceRef.current = due.id
-        referenceTone(due.midi, due.duration)
-      }
+      config.referenceNotes.forEach((note) => {
+        if (scheduledReferencesRef.current.has(note.id) || note.beat < beat - .02 || note.beat > lookAheadBeat) return
+        scheduledReferencesRef.current.add(note.id)
+        referenceTone(note.midi, note.duration, context.currentTime + Math.max(0, note.beat - beat) * secondsPerBeat)
+      })
     }
 
     const audioContext = context as AudioContext & { outputLatency?: number }
@@ -307,14 +316,22 @@ export function usePracticeClock({
     setBackingError(null)
     if (configRef.current.backingTrack && configRef.current.backingEnabled) setBackingStatus('preparing')
     let context: AudioContext
-    let backingBuffer: AudioBuffer | null
+    let backingBuffer: AudioBuffer | null = null
+    let decodeError: string | null = null
     try {
       context = await ensureContext()
-      backingBuffer = await decodeBacking(context)
     } catch (error) {
       setBackingStatus('error')
-      setBackingError(error instanceof Error ? error.message : 'Non riesco a decodificare il brano.')
+      setBackingError(error instanceof Error ? error.message : 'Il motore audio non è disponibile.')
       return
+    }
+    try {
+      backingBuffer = await decodeBacking(context)
+    } catch (error) {
+      // A broken/unsupported backing file must not lock the transport.  The
+      // visual lesson, metronome and input scoring are still useful and give
+      // the user a precise error while they replace the audio file.
+      decodeError = error instanceof Error ? error.message : 'Non riesco a decodificare il brano.'
     }
     const current = liveRef.current
     const restart = current.phase === 'idle' || current.phase === 'complete' || current.beat >= configRef.current.durationBeats
@@ -322,15 +339,20 @@ export function usePracticeClock({
     const shouldCountIn = restart
     anchorBeatRef.current = shouldCountIn ? -configRef.current.countInBeats : startBeat
     anchorTimeRef.current = context.currentTime
-    anchorPerformanceRef.current = audioTimeToPerformanceMs(context, context.currentTime)
+    anchorPerformanceRef.current = audioTimeToSchedulingPerformanceMs(context, context.currentTime)
     clockBaselineRef.current = null
     lastClickRef.current = Math.floor(anchorBeatRef.current) - 1
-    lastReferenceRef.current = null
+    scheduledReferencesRef.current.clear()
     liveRef.current = { ...current, phase: shouldCountIn ? 'count-in' : 'playing', beat: anchorBeatRef.current, countInRemaining: shouldCountIn ? configRef.current.countInBeats : 0 }
     const backingStartTime = shouldCountIn
       ? context.currentTime + countInDelaySeconds(configRef.current.countInBeats, configRef.current.bpm, configRef.current.speed)
       : context.currentTime
-    scheduleBacking(context, backingBuffer, startBeat, backingStartTime)
+    if (decodeError) {
+      setBackingStatus('error')
+      setBackingError(decodeError)
+    } else {
+      scheduleBacking(context, backingBuffer, startBeat, backingStartTime)
+    }
     setSnapshot(liveRef.current)
     if (frameRef.current === null) frameRef.current = requestAnimationFrame(animate)
   }, [animate, decodeBacking, ensureContext, scheduleBacking])
@@ -376,7 +398,7 @@ export function usePracticeClock({
     if (context) {
       anchorBeatRef.current = beat
       anchorTimeRef.current = context.currentTime
-      anchorPerformanceRef.current = audioTimeToPerformanceMs(context, context.currentTime)
+      anchorPerformanceRef.current = audioTimeToSchedulingPerformanceMs(context, context.currentTime)
       clockBaselineRef.current = null
       if (running) scheduleBacking(context, decodedBackingRef.current?.buffer ?? null, beat, context.currentTime)
     }
@@ -414,7 +436,7 @@ export function usePracticeClock({
     const beat = liveRef.current.beat
     anchorBeatRef.current = beat
     anchorTimeRef.current = context.currentTime
-    anchorPerformanceRef.current = audioTimeToPerformanceMs(context, context.currentTime)
+    anchorPerformanceRef.current = audioTimeToSchedulingPerformanceMs(context, context.currentTime)
     clockBaselineRef.current = null
     scheduleBacking(context, decodedBackingRef.current?.buffer ?? null, beat, context.currentTime)
   }, [loop.enabled, loop.end, loop.start, scheduleBacking, speed])

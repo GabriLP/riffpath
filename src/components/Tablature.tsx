@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import type { PracticeClockSnapshot } from '../audio/usePracticeClock'
 import type { ChordRole, Lesson, LessonNote } from '../domain/lesson'
 import { techniqueOf } from '../domain/guitarTechnique'
@@ -15,23 +15,44 @@ type Props = {
 const PLAYHEAD_PERCENT = 28
 const PIXELS_PER_BEAT_PERCENT = 10.5
 
-export function Tablature({ lesson, activeIndex, hitIds, hidden = false, subscribe }: Props) {
+export function Tablature({ lesson, activeIndex, hitIds, currentBeat = 0, hidden = false, subscribe }: Props) {
   const stageRef = useRef<HTMLDivElement>(null)
+  const currentBeatRef = useRef(currentBeat ?? 0)
+  const latestClockRef = useRef<PracticeClockSnapshot | null>(null)
+  currentBeatRef.current = currentBeat ?? 0
   const windowStart = Math.max(0, activeIndex - 8)
   const visibleNotes = lesson.notes.slice(windowStart, Math.min(lesson.notes.length, activeIndex + 28))
 
-  useEffect(() => subscribe((clock) => {
+  const updatePositions = useCallback((beat: number) => {
     const stage = stageRef.current
     if (!stage) return
     const pixelsPerBeat = stage.clientWidth * PIXELS_PER_BEAT_PERCENT / 100
+    const playheadOffset = stage.clientWidth * PLAYHEAD_PERCENT / 100
     stage.querySelectorAll<HTMLElement>('.tab-note[data-beat]').forEach((element) => {
       const noteBeat = Number(element.dataset.beat)
-      element.style.translate = `${-clock.beat * pixelsPerBeat}px 0`
-      element.classList.toggle('is-now', Math.abs(noteBeat - clock.beat) <= .12)
-      element.classList.toggle('is-past', noteBeat < clock.beat - .12)
-      element.classList.toggle('is-offscreen', noteBeat < clock.beat - 2.15)
+      // Use the exact same pixel scale for the note origin and the playhead
+      // translation. Mixing percentage-based `left` with pixel translation
+      // caused a small scale mismatch that accumulated into visible drift.
+      element.style.left = `${playheadOffset + noteBeat * pixelsPerBeat}px`
+      element.style.translate = `${-beat * pixelsPerBeat}px 0`
+      element.classList.toggle('is-now', Math.abs(noteBeat - beat) <= .12)
+      element.classList.toggle('is-past', noteBeat < beat - .12)
+      element.classList.toggle('is-offscreen', noteBeat < beat - 2.15)
     })
-  }), [lesson.notes.length, subscribe, windowStart])
+  }, [])
+
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    const unsubscribe = subscribe((clock) => {
+      latestClockRef.current = clock
+      updatePositions(clock.beat)
+    })
+    updatePositions(currentBeatRef.current)
+    const observer = new ResizeObserver(() => updatePositions(latestClockRef.current?.beat ?? currentBeatRef.current))
+    observer.observe(stage)
+    return () => { unsubscribe(); observer.disconnect() }
+  }, [subscribe, updatePositions, windowStart])
 
   return (
     <section className={`tab-card ${hidden ? 'tab-hidden' : ''}`} aria-label="Tablatura sincronizzata">

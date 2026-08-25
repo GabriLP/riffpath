@@ -24,6 +24,7 @@ sealed class RealtimeAnalysisBuffer
     private float smoothedLevel;
     private bool pendingOnset;
     private double pendingOnsetAtMs;
+    private int samplesSinceOnset;
     private double audioEndAtMs;
 
     public void Append(float[] samples, float level, bool onset, double capturedAtMs)
@@ -39,6 +40,9 @@ sealed class RealtimeAnalysisBuffer
             if (onset) {
                 pendingOnset = true;
                 pendingOnsetAtMs = capturedAtMs;
+                samplesSinceOnset = samples.Length / 2;
+            } else if (pendingOnset) {
+                samplesSinceOnset += samples.Length;
             }
         }
     }
@@ -48,15 +52,19 @@ sealed class RealtimeAnalysisBuffer
         lock (sync) {
             var pitch = count >= PitchWindowFrames ? CopyLatest(PitchWindowFrames) : [];
             var polyphonic = count >= PolyphonicWindowFrames ? CopyLatest(PolyphonicWindowFrames) : [];
+            var onsetReady = pendingOnset && samplesSinceOnset >= 1_536;
             var frame = new RealtimeAnalysisFrame(
                 pitch,
                 polyphonic,
                 audioEndAtMs,
                 pendingOnsetAtMs,
-                pendingOnset,
+                onsetReady,
                 smoothedLevel
             );
-            pendingOnset = false;
+            if (onsetReady) {
+                pendingOnset = false;
+                samplesSinceOnset = 0;
+            }
             return frame;
         }
     }
@@ -69,6 +77,27 @@ sealed class RealtimeAnalysisBuffer
         Array.Copy(ring, start, result, 0, first);
         if (first < length) Array.Copy(ring, 0, result, first, length - first);
         return result;
+    }
+}
+
+sealed class AdaptiveOnsetDetector
+{
+    private float noiseFloor = .0025f;
+    private float envelope;
+    private double lastOnsetAtMs = -1_000;
+
+    public bool Process(float peakLevel, double capturedAtMs)
+    {
+        var level = Math.Max(0, peakLevel);
+        var floorTarget = Math.Min(level, Math.Max(.0025f, noiseFloor * 1.5f));
+        var floorRate = level <= noiseFloor * 1.8f ? .025f : .0015f;
+        noiseFloor += (floorTarget - noiseFloor) * floorRate;
+        var threshold = Math.Max(.006f, noiseFloor * 3.1f);
+        var attack = level >= threshold && level >= envelope * 1.38f + .0015f;
+        var onset = attack && capturedAtMs - lastOnsetAtMs >= 72;
+        if (onset) lastOnsetAtMs = capturedAtMs;
+        envelope = Math.Max(level, envelope * .82f);
+        return onset;
     }
 }
 

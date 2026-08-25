@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Check, ChevronRight, FileCheck2, FileSearch, Grid2X2, Headphones, Layers3, MousePointer2, Plus, Scissors, ShieldCheck, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, ChevronRight, Download, ExternalLink, FileCheck2, FileSearch, Grid2X2, Headphones, Layers3, MousePointer2, Plus, Scissors, Search, ShieldCheck, Trash2 } from 'lucide-react'
 import type { SongAnalysisState, TranscribedNote } from '../analysis/types'
 import { lessonFromTranscription, type Lesson } from '../domain/lesson'
 import { tonePresets, type TonePresetId, type ToneSuggestion } from '../domain/tone'
@@ -18,13 +18,21 @@ import {
   SONG_SECTION_KINDS,
   resolveSongSection,
   sectionKindLabel,
+  suggestSongSectionsFromReference,
   validateSongSections,
   type NamedSongSection,
   type SectionBars,
   type SongSectionKind,
 } from '../domain/songSections'
-import { recordTranscriptionCorrections } from '../domain/transcriptionLearning'
-import { applyReferenceFingering, compareWithReference, parseMusicXml, type ReferenceTab } from '../analysis/referenceTab'
+import { buildFingeringPreferences, readTranscriptionCorrections, recordTranscriptionCorrections } from '../domain/transcriptionLearning'
+import { applyReferenceConsensus, compareWithReference, compareWithReferences, parseMusicXmlReferences, selectBestReferenceSource, type ReferenceSetComparison, type ReferenceTab, type ReferenceTabSource } from '../analysis/referenceTab'
+import { buildTabReferenceLinks } from '../domain/songSources'
+import { songCatalog } from '../domain/songCatalog'
+import { matchSongFile } from '../domain/songFileMatching'
+import { parseGuitarProReferences } from '../analysis/guitarProTab'
+import { parseMidiReferences } from '../analysis/midiTab'
+import { ScreenshotTabImporter } from './ScreenshotTabImporter'
+import { optimizeTabWithNativeCore } from '../analysis/nativeTabOptimizer'
 
 type Props = {
   state: SongAnalysisState
@@ -35,6 +43,8 @@ type Props = {
 export function TranscriptionEditor({ state, onCreateLessons, onSuggestTone }: Props) {
   const referenceInputRef = useRef<HTMLInputElement>(null)
   const evidenceAudioRef = useRef<HTMLAudioElement>(null)
+  const automaticReferenceQueryRef = useRef('')
+  const onlineSearchSequenceRef = useRef(0)
   const initialBpm = state.metadata?.estimatedBpm ?? 90
   const [notes, setNotes] = useState<TranscribedNote[]>(state.notes)
   const [selected, setSelected] = useState(0)
@@ -47,7 +57,18 @@ export function TranscriptionEditor({ state, onCreateLessons, onSuggestTone }: P
   const [manualTones, setManualTones] = useState<Record<string, TonePresetId>>({})
   const [saveError, setSaveError] = useState<string | null>(null)
   const [reference, setReference] = useState<{ name: string; tab: ReferenceTab } | null>(null)
+  const [referenceSources, setReferenceSources] = useState<ReferenceTabSource[]>([])
   const [referenceError, setReferenceError] = useState<string | null>(null)
+  const [referenceSearchBusy, setReferenceSearchBusy] = useState(false)
+  const [referenceSearchInfo, setReferenceSearchInfo] = useState<string | null>(null)
+  const [onlineReferences, setOnlineReferences] = useState<OnlineTabCandidate[]>([])
+  const [archiveReferences, setArchiveReferences] = useState<ArchiveTabCandidate[]>([])
+  const [archiveDownloading, setArchiveDownloading] = useState<string | null>(null)
+  const [onlineSearchBusy, setOnlineSearchBusy] = useState(false)
+  const [onlineSearchError, setOnlineSearchError] = useState<string | null>(null)
+  const [referenceQuery, setReferenceQuery] = useState(() => cleanTitle(state.metadata?.name ?? ''))
+  const [referenceIdentityInfo, setReferenceIdentityInfo] = useState<string | null>(null)
+  const [screenshotImportOpen, setScreenshotImportOpen] = useState(false)
   const [confirmedNotes, setConfirmedNotes] = useState<Set<string>>(() => new Set())
   const songDuration = state.metadata?.durationSeconds ?? 0
   const resolvedSections = useMemo(() => sections.map((item) => resolveSongSection(item, bpm, songDuration)), [bpm, sections, songDuration])
@@ -68,7 +89,10 @@ export function TranscriptionEditor({ state, onCreateLessons, onSuggestTone }: P
   const maxStart = Math.max(0, songDuration - sectionDuration)
   const sectionTone = onSuggestTone(section.startSeconds, section.endSeconds) ?? state.toneSuggestion
   const tonePreset = manualTones[selectedSection.id] ?? sectionTone?.preset ?? 'clean'
-  const referenceComparison = useMemo(() => reference ? compareWithReference(notes, reference.tab) : null, [notes, reference])
+  const activeReferences = referenceSources.length ? referenceSources : reference ? [reference] : []
+  const referenceSetComparison = useMemo<ReferenceSetComparison | null>(() => compareWithReferences(notes, activeReferences), [activeReferences, notes])
+  const referenceComparison = referenceSetComparison?.primary ?? null
+  const referenceLinks = useMemo(() => referenceIdentityInfo ? buildTabReferenceLinks(referenceQuery, '') : [], [referenceIdentityInfo, referenceQuery])
   const verification = useMemo(() => {
     const mapped = notes.filter((note) => note.string !== null && note.fret !== null)
     const averageConfidence = mapped.length ? mapped.reduce((sum, note) => sum + (note.confidence ?? .5), 0) / mapped.length : 0
@@ -77,11 +101,16 @@ export function TranscriptionEditor({ state, onCreateLessons, onSuggestTone }: P
     const mappingRatio = notes.length ? mapped.length / notes.length : 0
     const reviewRatio = mapped.length ? 1 - needsReview.length / mapped.length : 0
     const manualRatio = mapped.length ? confirmed / mapped.length : 0
-    const externalRatio = referenceComparison?.agreement ?? 0
+    // A source is trustworthy only when pitch agreement, temporal coverage and
+    // monotonic timing all agree. Pitch-only matches are useful suggestions,
+    // never enough to train the model.
+    const externalRatio = referenceSetComparison
+      ? Math.min(referenceSetComparison.primary.agreement, referenceSetComparison.primary.coverage, referenceSetComparison.primary.timingAgreement, referenceSetComparison.consensusCoverage)
+      : 0
     const score = Math.round(averageConfidence * 30 + mappingRatio * 20 + reviewRatio * 15 + manualRatio * 15 + externalRatio * 20)
     const verified = mapped.length > 0 && needsReview.length === 0 && (manualRatio === 1 || externalRatio >= .9)
     return { averageConfidence, mapped: mapped.length, needsReview, confirmed, score, externalRatio, status: verified ? 'verified' as const : score >= 55 ? 'review' as const : 'draft' as const }
-  }, [confirmedNotes, notes, referenceComparison])
+  }, [confirmedNotes, notes, referenceSetComparison])
 
   useEffect(() => {
     setNotes(state.notes)
@@ -91,21 +120,233 @@ export function TranscriptionEditor({ state, onCreateLessons, onSuggestTone }: P
     setSections([first])
     setSelectedSectionId(first.id)
     setReference(null)
+    setReferenceSources([])
     setReferenceError(null)
+    setReferenceSearchInfo(null)
+    setOnlineReferences([])
+    setArchiveReferences([])
+    setArchiveDownloading(null)
+    setOnlineSearchError(null)
+    setReferenceQuery(cleanTitle(state.metadata?.name ?? ''))
+    setReferenceIdentityInfo(null)
+    onlineSearchSequenceRef.current += 1
     setConfirmedNotes(new Set())
   }, [state.notes])
 
-  const loadReference = async (file?: File) => {
-    if (!file) return
+  const adoptReferenceSections = (source: ReferenceTabSource | null) => {
+    if (!source?.tab.sections?.length || !isUntouchedInitialMap(sections, state.notes)) return
+    const comparison = compareWithReference(notes, source.tab)
+    const suggestions = suggestSongSectionsFromReference(source.tab, comparison, notes, bpm, songDuration)
+    if (!suggestions.length) return
+    setSections(suggestions)
+    setSelectedSectionId(suggestions[0].id)
+  }
+
+  const loadReferenceEntries = async (entries: Array<{ name: string; xml: string }>, merge = false) => {
+    if (!entries.length) return 0
+    setReferenceError(null)
+    const parsed = entries.map((entry) => {
+      try {
+        return selectBestReferenceSource(notes, parseMusicXmlReferences(entry.xml, entry.name))
+          ?? { name: entry.name, error: 'Nessuna traccia con note leggibili.' }
+      } catch (error) {
+        return { name: entry.name, error: error instanceof Error ? error.message : 'Tablatura non leggibile.' }
+      }
+    })
+    const valid = parsed.filter((item): item is ReferenceTabSource => 'tab' in item)
+    const invalid = parsed.filter((item): item is { name: string; error: string } => 'error' in item)
+    setReferenceSources((previous) => merge ? dedupeReferenceSources([...previous, ...valid]) : valid)
+    setReference((previous) => merge ? previous ?? valid[0] ?? null : valid[0] ?? null)
+    if (!merge || !reference) adoptReferenceSections(selectBestReferenceSource(notes, valid))
+    if (invalid.length) setReferenceError(`Ignorati ${invalid.length} file: ${invalid.map(({ name, error }) => `${name}: ${error}`).join(' · ')}`)
+    else if (!valid.length) setReferenceError('Nessuna tablatura MusicXML leggibile.')
+    return valid.length
+  }
+
+  const loadReferences = async (files: File[]) => {
+    if (!files.length) return
+    const xmlFiles = files.filter((file) => /\.(?:musicxml|xml)$/i.test(file.name))
+    const guitarProFiles = files.filter((file) => /\.(?:gp3|gp4|gp5|gpx|gp)$/i.test(file.name))
+    const midiFiles = files.filter((file) => /\.(?:mid|midi)$/i.test(file.name))
+    const entries = await Promise.all(xmlFiles.map(async (file) => ({ name: file.name, xml: await file.text() })))
+    const xmlCount = entries.length ? await loadReferenceEntries(entries) : 0
+    const guitarProSources: ReferenceTabSource[] = []
+    const guitarProErrors: string[] = []
+    for (const file of guitarProFiles) {
+      try {
+        const tracks = await parseGuitarProReferences(await file.arrayBuffer(), file.name)
+        const best = selectBestReferenceSource(notes, tracks)
+        if (best) guitarProSources.push(best)
+        else guitarProErrors.push(`${file.name}: nessuna traccia chitarra`)
+      } catch (error) {
+        guitarProErrors.push(`${file.name}: ${error instanceof Error ? error.message : 'formato non leggibile'}`)
+      }
+    }
+    const midiSources: ReferenceTabSource[] = []
+    for (const file of midiFiles) {
+      try {
+        const best = selectBestReferenceSource(notes, parseMidiReferences(await file.arrayBuffer(), file.name))
+        if (best) midiSources.push(best)
+        else guitarProErrors.push(`${file.name}: nessuna traccia con note`)
+      } catch (error) {
+        guitarProErrors.push(`${file.name}: ${error instanceof Error ? error.message : 'formato non leggibile'}`)
+      }
+    }
+    const semanticSources = [...guitarProSources, ...midiSources]
+    if (semanticSources.length) {
+      setReferenceSources((previous) => dedupeReferenceSources([...(xmlCount ? previous : []), ...semanticSources]))
+      setReference((previous) => xmlCount ? previous ?? semanticSources[0] : semanticSources[0])
+      adoptReferenceSections(selectBestReferenceSource(notes, semanticSources))
+    }
+    if (guitarProErrors.length) setReferenceError(`Ignorati ${guitarProErrors.length} file · ${guitarProErrors.join(' · ')}`)
+    if (!xmlCount && !semanticSources.length && !guitarProErrors.length) setReferenceError('Formato non supportato. Usa MusicXML, Guitar Pro 3–8 o MIDI.')
+  }
+
+  const addScreenshotReference = (source: ReferenceTabSource) => {
+    setReferenceSources((previous) => dedupeReferenceSources([...previous, source]))
+    setReference((previous) => previous ?? source)
+    setReferenceError(null)
+  }
+
+  const discoverReferences = async () => {
+    if (!window.riffPath?.findMusicXml) {
+      setReferenceError('La ricerca automatica richiede la versione desktop di RiffPath.')
+      return
+    }
+    setReferenceSearchBusy(true)
+    setReferenceSearchInfo(null)
     setReferenceError(null)
     try {
-      const tab = parseMusicXml(await file.text())
-      setReference({ name: file.name, tab })
+      const root = localStorage.getItem('riffpath-musicxml-root') ?? undefined
+      const result = await window.riffPath.findMusicXml({ query: title, root })
+      if (result.cancelled) return
+      if (result.root) localStorage.setItem('riffpath-musicxml-root', result.root)
+      if (!result.files.length) {
+        setReferenceError('Nessun MusicXML trovato nella cartella delle fonti. Metti qui le tab esportate legalmente e riprova.')
+        return
+      }
+      const loaded = await loadReferenceEntries(result.files)
+      setReferenceSearchInfo(`${loaded} fonti leggibili · cartella riutilizzata automaticamente`)
     } catch (error) {
-      setReference(null)
-      setReferenceError(error instanceof Error ? error.message : 'Tablatura non leggibile.')
+      setReferenceError(error instanceof Error ? error.message : 'Ricerca MusicXML non riuscita.')
+    } finally {
+      setReferenceSearchBusy(false)
     }
   }
+
+  const applyReferenceEvidence = async () => {
+    if (!referenceSetComparison) return
+    const evidence = referenceSetComparison.consensusMatches.map((match) => ({
+      noteIndex: match.audioIndex,
+      string: match.string,
+      fret: match.fret,
+      weight: 1 + match.votes / Math.max(1, referenceSetComparison.sources.length) * 2,
+      source: match.sourceIndices.map((index) => referenceSetComparison.sources[index]?.name).filter(Boolean).join(' + '),
+    }))
+    const preferences = buildFingeringPreferences(readTranscriptionCorrections(localStorage))
+    const optimized = await optimizeTabWithNativeCore(notes, preferences, evidence)
+    setNotes(optimized ?? applyReferenceConsensus(notes, referenceSetComparison))
+  }
+
+  const openReferencePicker = () => {
+    referenceInputRef.current?.click()
+  }
+
+  const runOnlineSearch = async (query: string) => {
+    const normalizedQuery = query.trim()
+    if (!window.riffPath?.searchOnlineTabs || normalizedQuery.length < 3) return
+    const sequence = ++onlineSearchSequenceRef.current
+    setOnlineSearchBusy(true)
+    setOnlineSearchError(null)
+    try {
+      const [results, archive] = await Promise.all([
+        window.riffPath.searchOnlineTabs(normalizedQuery),
+        window.riffPath.searchArchiveTabs?.(normalizedQuery).catch(() => [] as ArchiveTabCandidate[]) ?? Promise.resolve([] as ArchiveTabCandidate[]),
+      ])
+      if (sequence !== onlineSearchSequenceRef.current) return
+      setOnlineReferences(results)
+      setArchiveReferences(archive)
+      if (!results.length && !archive.length) setOnlineSearchError('Nessuna tablatura con artista e titolo esattamente coincidenti. Nessun risultato parziale è stato mostrato.')
+    } catch (error) {
+      if (sequence === onlineSearchSequenceRef.current) setOnlineSearchError(error instanceof Error ? error.message : 'Ricerca online non riuscita.')
+    } finally {
+      if (sequence === onlineSearchSequenceRef.current) setOnlineSearchBusy(false)
+    }
+  }
+
+  const downloadArchiveReference = async (candidate: ArchiveTabCandidate) => {
+    const file = candidate.files[0]
+    if (!file || !window.riffPath?.downloadArchiveTab) return
+    setArchiveDownloading(candidate.identifier)
+    setReferenceError(null)
+    try {
+      const result = await window.riffPath.downloadArchiveTab({ identifier: candidate.identifier, fileName: file.name })
+      await loadReferences([new File([result.bytes], result.name, { type: result.mimeType })])
+      setReferenceSearchInfo(`Importata da Internet Archive · ${result.provenance.creator} · licenza e provenienza verificate`)
+    } catch (error) {
+      setReferenceError(error instanceof Error ? error.message : 'Download della tablatura non riuscito.')
+    } finally {
+      setArchiveDownloading(null)
+    }
+  }
+
+  const searchManualIdentity = () => {
+    setReferenceIdentityInfo('Identità inserita manualmente · verifica artista e titolo')
+    void runOnlineSearch(referenceQuery)
+  }
+
+  useEffect(() => {
+    const rawQuery = state.identity?.artist && state.identity.title ? `${state.identity.artist} - ${state.identity.title}` : cleanTitle(state.metadata?.name ?? title)
+    const key = `${rawQuery}:${state.metadata?.sizeBytes ?? 0}`
+    const bridge = window.riffPath
+    if (!bridge || rawQuery.length < 2 || automaticReferenceQueryRef.current === key) return
+    automaticReferenceQueryRef.current = key
+    let cancelled = false
+    void (async () => {
+      const identified = state.identity?.artist && state.identity.title && state.identity.confidence >= .68 ? state.identity : null
+      const catalogMatch = identified ? null : matchSongFile(state.metadata?.name ?? rawQuery, songCatalog)
+      let identity: { artist: string; title: string; source: string } | null = identified
+        ? { artist: identified.artist!, title: identified.title!, source: `${identified.recordingMbid ? 'Chromaprint / MusicBrainz' : 'tag e catalogo locale'} · ${Math.round(identified.confidence * 100)}%${identified.status === 'needs-confirmation' ? ' · da confermare' : ''}` }
+        : catalogMatch
+        ? { artist: catalogMatch.song.artist, title: catalogMatch.song.title, source: `catalogo RiffPath · ${catalogMatch.confidence}` }
+        : null
+
+      if (!identity) {
+        try {
+          const candidates = (await bridge.searchMusicBrainz(rawQuery))
+            .filter((candidate) => !candidate.alternateVersion && candidate.albumLikely && candidate.identityConfidence >= .82)
+          const first = candidates[0]
+          const competing = candidates.find((candidate) => candidate.artist.toLowerCase() !== first?.artist.toLowerCase() || candidate.title.toLowerCase() !== first?.title.toLowerCase())
+          if (first && (!competing || first.identityConfidence - competing.identityConfidence >= .06)) {
+            identity = { artist: first.artist, title: first.title, source: `MusicBrainz · ${Math.round(first.identityConfidence * 100)}%` }
+          }
+        } catch { /* manual identity remains available */ }
+      }
+
+      if (cancelled) return
+      if (!identity) {
+        setOnlineReferences([])
+        setReferenceIdentityInfo(null)
+        setOnlineSearchError('Identità del brano non abbastanza certa. Inserisci “Artista - Titolo” e avvia la ricerca esatta.')
+        return
+      }
+
+      const query = `${identity.artist} - ${identity.title}`
+      setReferenceQuery(query)
+      setReferenceIdentityInfo(`Identità confermata · ${identity.source}`)
+      await runOnlineSearch(query)
+
+      const root = localStorage.getItem('riffpath-musicxml-root')
+      if (cancelled || !root) return
+      try {
+        const result = await bridge.findMusicXml({ query, root })
+        if (cancelled || result.cancelled || !result.files.length) return
+        const loaded = await loadReferenceEntries(result.files, true)
+        if (!cancelled && loaded) setReferenceSearchInfo(`${loaded} MusicXML locali caricati automaticamente`)
+      } catch { /* online discovery remains available without a local folder */ }
+    })()
+    return () => { cancelled = true }
+  }, [state.identity, state.metadata?.name, state.metadata?.sizeBytes])
 
   useEffect(() => {
     if (!indexedSectionNotes.some(({ originalIndex }) => originalIndex === selected)) {
@@ -202,6 +443,7 @@ export function TranscriptionEditor({ state, onCreateLessons, onSuggestTone }: P
           kind: state.backingSource,
           startTimeSeconds: resolved.startSeconds,
           endTimeSeconds: resolved.endSeconds,
+          durationSeconds: state.metadata?.durationSeconds,
         },
       } satisfies Lesson
     })
@@ -209,7 +451,21 @@ export function TranscriptionEditor({ state, onCreateLessons, onSuggestTone }: P
     setSaveError(null)
     try {
       await onCreateLessons(lessons)
-      recordTranscriptionCorrections(localStorage, state.notes, notes)
+      // Only feed the local fingering model with explicit evidence: an event
+      // listened-to and confirmed by the user, or a high-agreement reference
+      // (>=90%) with an exact pitch match. Untouched low-confidence guesses do
+      // not become training data by accident.
+      const trusted = notes.map((note, index) => {
+        const confirmed = confirmedNotes.has(noteKey(note))
+        const referenceMatch = referenceSetComparison
+          && referenceSetComparison.primary.agreement >= .9
+          && referenceSetComparison.primary.coverage >= .9
+          && referenceSetComparison.primary.timingAgreement >= .9
+          && referenceSetComparison.consensusCoverage >= .9
+          && referenceSetComparison.consensusMatches.some((match) => match.audioIndex === index)
+        return confirmed || referenceMatch ? note : state.notes[index] ?? note
+      })
+      recordTranscriptionCorrections(localStorage, state.notes, trusted)
       setSaving(false)
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Non riesco a salvare l’audio del progetto.')
@@ -231,7 +487,7 @@ export function TranscriptionEditor({ state, onCreateLessons, onSuggestTone }: P
           <span className={verification.averageConfidence >= .7 ? 'ok' : ''}><i /> Segnale {Math.round(verification.averageConfidence * 100)}%</span>
           <span className={verification.mapped === notes.length ? 'ok' : ''}><i /> {verification.mapped}/{notes.length} posizioni suonabili</span>
           <span className={verification.needsReview.length === 0 ? 'ok' : ''}><i /> {verification.needsReview.length} eventi dubbi</span>
-          <span className={referenceComparison && verification.externalRatio >= .9 ? 'ok' : ''}><i /> Fonte esterna {referenceComparison ? `${Math.round(verification.externalRatio * 100)}%` : 'assente'}</span>
+          <span className={referenceSetComparison && verification.externalRatio >= .9 ? 'ok' : ''}><i /> Fonti esterne {referenceSetComparison ? `${activeReferences.length} · ${Math.round(verification.externalRatio * 100)}%` : 'assenti'}</span>
           <span className={verification.confirmed === verification.mapped && verification.mapped > 0 ? 'ok' : ''}><i /> {verification.confirmed}/{verification.mapped} ascoltate</span>
         </div>
         <div className="verification-actions">
@@ -242,13 +498,39 @@ export function TranscriptionEditor({ state, onCreateLessons, onSuggestTone }: P
         <p>“Verificata” richiede l’ascolto di tutti gli eventi oppure un confronto esterno con almeno il 90% di accordo. La confidenza AI da sola resta una bozza.</p>
       </section>
 
-      <section className={`reference-compare ${reference ? 'has-reference' : ''}`}>
-        <div className="reference-compare-copy">{reference ? <FileCheck2 /> : <FileSearch />}<div><span>TAB DI RIFERIMENTO</span><strong>{reference ? reference.tab.title : 'Confronta una fonte esterna'}</strong><small>{reference ? `${reference.name} · ${referenceComparison?.exactMatches ?? 0} note identiche · accordo ${Math.round((referenceComparison?.agreement ?? 0) * 100)}%` : 'Importa MusicXML esportato da Guitar Pro, MuseScore o altra fonte autorizzata.'}</small></div></div>
-        {reference && referenceComparison ? <button onClick={() => setNotes(applyReferenceFingering(notes, reference.tab, referenceComparison))} disabled={referenceComparison.exactMatches === 0}>Applica diteggiature verificate</button> : <button onClick={() => referenceInputRef.current?.click()}>Scegli MusicXML</button>}
-        {reference && <button className="change-reference" onClick={() => referenceInputRef.current?.click()}>Cambia</button>}
-        <input ref={referenceInputRef} type="file" accept=".musicxml,.xml,application/vnd.recordare.musicxml+xml,application/xml,text/xml" onChange={(event) => void loadReference(event.target.files?.[0])} hidden />
+      <section className={`reference-compare ${referenceSetComparison ? 'has-reference' : ''}`}>
+        <div className="reference-compare-copy">{reference ? <FileCheck2 /> : <FileSearch />}<div><span>TAB DI RIFERIMENTO</span><strong>{reference ? reference.tab.title : 'Confronta una fonte esterna'}</strong><small>{reference ? `${reference.name} · ${referenceComparison?.exactMatches ?? 0} pitch identici · copertura ${Math.round((referenceComparison?.coverage ?? 0) * 100)}% · diteggiature ${referenceComparison?.fingeringMatches ?? 0}` : 'Importa MusicXML, Guitar Pro o MIDI da una fonte autorizzata.'}</small></div></div>
+        {referenceSetComparison ? <button onClick={() => void applyReferenceEvidence()} disabled={referenceSetComparison.consensusMatches.length === 0}>Ottimizza col consenso ({referenceSetComparison.consensusMatches.length})</button> : <button onClick={openReferencePicker}>Importa tab</button>}
+        {referenceSetComparison && <small className="metadata-match-reason">{activeReferences.length} fonti confrontate · consenso diteggiatura {Math.round(referenceSetComparison.consensusAgreement * 100)}%</small>}
+        {referenceSetComparison && <button className="change-reference" onClick={openReferencePicker}>Cambia</button>}
+        <input ref={referenceInputRef} type="file" multiple accept=".musicxml,.xml,.gp3,.gp4,.gp5,.gpx,.gp,.mid,.midi,application/vnd.recordare.musicxml+xml,application/xml,text/xml,audio/midi" onChange={(event) => void loadReferences(Array.from(event.target.files ?? []))} hidden />
         {referenceError && <p role="alert">{referenceError}</p>}
       </section>
+
+      <details className="reference-tools">
+        <summary><span>Fonti e validazione esterna</span><b>{onlineSearchBusy ? 'ricerca in corso' : `${onlineReferences.length} tab online`}</b></summary>
+        <div className="reference-tools-body">
+          <section className="reference-sources" aria-label="Fonti esterne per la tablatura">
+            <div><span className="eyebrow">FONTI CONTROLLATE</span><strong>MusicXML, Guitar Pro, MIDI o screenshot</strong><small>Importa un file che possiedi oppure ricalca localmente ciò che puoi vedere. RiffPath confronta la fonte con lo stem audio senza trattarla come verità automatica.</small></div>
+            <div className="reference-source-links">{referenceLinks.map((link) => <button key={link.id} onClick={() => window.riffPath?.openSourceUrl(link.url)} title={link.note}><ExternalLink /> {link.label}</button>)}</div>
+            <div className="reference-auto-actions"><button onClick={openReferencePicker}><FileSearch /> Importa file</button><button onClick={() => setScreenshotImportOpen((value) => !value)}><MousePointer2 /> Ricalca screenshot</button><button onClick={() => void discoverReferences()} disabled={referenceSearchBusy}><Search /> {referenceSearchBusy ? 'Cerco file…' : 'Cerca nella cartella'}</button>{referenceSearchInfo && <small>{referenceSearchInfo}</small>}</div>
+          </section>
+
+          {screenshotImportOpen && <ScreenshotTabImporter bpm={bpm} bars={sectionBars} onImport={addScreenshotReference} onClose={() => setScreenshotImportOpen(false)} />}
+
+          <section className="online-reference-results" aria-label="Tablature trovate online">
+            <div className="online-reference-heading"><span className="eyebrow">RISCONTRO ONLINE</span><strong>{onlineSearchBusy ? 'Cerco automaticamente…' : `${onlineReferences.length + archiveReferences.length} candidati per il brano`}</strong><small>I file con licenza aperta si importano direttamente; i cataloghi commerciali restano collegamenti esterni.</small></div>
+            <div className="reference-query-control">
+              <label><span>ARTISTA - TITOLO</span><input value={referenceQuery} onChange={(event) => setReferenceQuery(event.target.value)} placeholder="Deep Purple - Smoke on the Water" /></label>
+              <button onClick={searchManualIdentity} disabled={onlineSearchBusy || referenceQuery.trim().length < 3}><Search /> Ricerca esatta</button>
+              {referenceIdentityInfo && <small>{referenceIdentityInfo}</small>}
+            </div>
+            {onlineSearchError && <p role="alert">{onlineSearchError}</p>}
+            <div className="online-reference-list">{onlineReferences.slice(0, 6).map((candidate) => <article key={candidate.id}><div><strong>{candidate.artist} · {candidate.title}</strong><small>{candidate.provider} · {candidate.candidateType === 'search' ? 'archivio esterno' : `identità ${Math.round(candidate.identityConfidence * 100)}% · ${candidate.guitarTracks} tracce chitarra`} · {candidate.matchReason}</small></div><button onClick={() => window.riffPath?.openSourceUrl(candidate.url)}><ExternalLink /> {candidate.candidateType === 'search' ? 'Cerca' : 'Apri tab'}</button></article>)}</div>
+            <div className="online-reference-list">{archiveReferences.map((candidate) => { const file = candidate.files[0]; return <article key={`archive-${candidate.identifier}`}><div><strong>{candidate.creator} · {candidate.title}</strong><small>Internet Archive · {candidate.rightsStatus === 'public-domain' ? 'pubblico dominio' : 'licenza aperta'} · {file?.extension.toUpperCase()} · {file ? formatBytes(file.sizeBytes) : ''}</small></div><button className="source-link" onClick={() => window.riffPath?.openSourceUrl(candidate.sourceUrl)}><ExternalLink /> Fonte</button><button onClick={() => void downloadArchiveReference(candidate)} disabled={!file || archiveDownloading === candidate.identifier}><Download /> {archiveDownloading === candidate.identifier ? 'Importo…' : 'Scarica e importa'}</button></article> })}</div>
+          </section>
+        </div>
+      </details>
 
       <label className="editor-title-field">
         <span>Titolo progetto</span>
@@ -326,7 +608,7 @@ export function TranscriptionEditor({ state, onCreateLessons, onSuggestTone }: P
 
       <div className="lesson-build-row rhythm-build-row">
         <label><span>BPM</span><input type="number" min="40" max="220" value={bpm} onChange={(event) => setBpm(Math.min(220, Math.max(40, Number(event.target.value))))} /></label>
-        <label><span>Lunghezza</span><select value={sectionBars} onChange={(event) => updateSelectedSection({ bars: Number(event.target.value) as SectionBars })}><option value="2">2 battute</option><option value="4">4 battute</option><option value="8">8 battute</option></select></label>
+        <label><span>Lunghezza</span><select value={sectionBars} onChange={(event) => updateSelectedSection({ bars: Number(event.target.value) as SectionBars })}><option value="1">1 battuta</option><option value="2">2 battute</option><option value="4">4 battute</option><option value="8">8 battute</option></select></label>
         <label><span>Griglia</span><select value={grid} onChange={(event) => setGrid(event.target.value === 'free' ? 'free' : Number(event.target.value) as BeatGrid)}><option value="1">1/4</option><option value="0.5">1/8</option><option value="0.25">1/16</option><option value="free">Libera</option></select></label>
         <label><span>Suono · {manualTones[selectedSection.id] ? 'manuale' : `auto ${Math.round((sectionTone?.confidence ?? 0) * 100)}%`}</span><select value={tonePreset} onChange={(event) => setManualTones((previous) => ({ ...previous, [selectedSection.id]: event.target.value as TonePresetId }))}>{Object.values(tonePresets).map((preset) => <option value={preset.id} key={preset.id}>{preset.label}</option>)}</select></label>
         <div><Grid2X2 size={13} /><span>{gridLabel(grid)} · {sectionBars * 4} beat</span></div>
@@ -346,6 +628,14 @@ function initialSection(notes: TranscribedNote[]): NamedSongSection {
   return { id: 'section-1', name: 'Riff 1', kind: 'riff', startSeconds: earliestPlayableSecond(notes), bars: 4 }
 }
 
+function isUntouchedInitialMap(sections: NamedSongSection[], notes: TranscribedNote[]) {
+  if (sections.length !== 1) return false
+  const initial = initialSection(notes)
+  const current = sections[0]
+  return current.id === initial.id && current.name === initial.name && current.kind === initial.kind
+    && current.bars === initial.bars && Math.abs(current.startSeconds - initial.startSeconds) < .01
+}
+
 function cleanTitle(name: string) {
   return name.replace(/\.[^.]+$/, '').replace(/\s*·\s*guitar$/i, '').trim()
 }
@@ -355,12 +645,28 @@ function formatTime(seconds: number) {
   return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(Math.floor(safe % 60)).padStart(2, '0')}`
 }
 
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
 function reviewLabel(reasons: TranscribedNote['reviewReasons']) {
   if (!reasons?.length) return 'evento stabile'
-  const labels = { weak: 'segnale debole', short: 'nota molto breve', 'unstable-bend': 'altezza instabile', unplayable: 'posizione da correggere' }
+  const labels = { weak: 'segnale debole', short: 'nota molto breve', 'unstable-bend': 'altezza instabile', 'low-model-confidence': 'riconoscimento incerto', 'crowded-onset': 'attacco polifonico ambiguo', unplayable: 'posizione da correggere' }
   return reasons.map((reason) => labels[reason]).join(' · ')
 }
 
 function noteKey(note: TranscribedNote) {
   return `${note.startTimeSeconds.toFixed(4)}:${note.pitchMidi}:${note.string ?? 'x'}:${note.fret ?? 'x'}`
+}
+
+function dedupeReferenceSources(sources: ReferenceTabSource[]) {
+  const seen = new Set<string>()
+  return sources.filter((source) => {
+    const key = `${source.name.toLowerCase()}:${source.tab.title.toLowerCase()}:${source.tab.notes.length}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }

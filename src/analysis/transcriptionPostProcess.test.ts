@@ -33,4 +33,22 @@ describe('guitar transcription post-processing', () => {
     expect(result[2].confidence).toBeLessThan(.55)
     expect(result[2].reviewReasons).toEqual(expect.arrayContaining(['weak', 'short']))
   })
+
+  it('combines independent model confidence with activation strength', () => {
+    const reliable = refineTranscription([note({ confidence: .94 })])[0]
+    const doubtful = refineTranscription([note({ confidence: .24 })])[0]
+    expect(reliable.confidence).toBeGreaterThan(doubtful.confidence ?? 1)
+    expect(doubtful.reviewReasons).toContain('low-model-confidence')
+  })
+
+  it('keeps the six strongest events in an impossible onset cluster', () => {
+    const result = refineTranscription(Array.from({ length: 8 }, (_, index) => note({
+      pitchMidi: 40 + index,
+      amplitude: .3 + index * .07,
+      confidence: .25 + index * .09,
+    })))
+    expect(result).toHaveLength(6)
+    expect(result.map((item) => item.pitchMidi)).toEqual([42, 43, 44, 45, 46, 47])
+    expect(result.every((item) => item.reviewReasons?.includes('crowded-onset'))).toBe(true)
+  })
 })
